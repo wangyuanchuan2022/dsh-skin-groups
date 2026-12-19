@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SkinStore, StateStore } from "../lib/store.js";
+import { SkinStore, StateStore, readSkinPackage } from "../lib/store.js";
 import { zip } from "../lib/zip.js";
 import { deriveTokenValues, parseHex } from "../lib/tokens.js";
 
@@ -112,4 +112,36 @@ test("a canceled import cannot discard a newer preview in a different window", t
   const last = skins.preview(skins.exportPackage("a")).preview;
   skins.clearPreview(last.id);
   assert.throws(() => skins.commitPreview(last.id, { sizes: [], replace: true }), { code: "preview-expired" });
+});
+
+test("invalid identifiers and inherited property names cannot change installed groups", t => {
+  const { skins } = fixture(t);
+  for (const id of [undefined, 1, ["a"], "../a", "A", " a "]) {
+    assert.throws(() => skins.remove(id), { code: "invalid-id" });
+  }
+  for (const key of ["__proto__", "constructor", "prototype"]) {
+    assert.throws(() => skins.patchSettings("a", { effects: { [key]: { opacity: 1 } } }),
+      { code: "invalid-package-config" });
+  }
+  assert.deepEqual(skins.readSettings("a").overrides, {});
+});
+
+test("legacy artwork stays local on read and export, including directory links", t => {
+  const { skins } = fixture(t);
+  const dir = skins.dirOf("a");
+  const setImage = image => writeFileSync(join(dir, "manifest.json"), JSON.stringify({ id: "a", characters: [image] }));
+  for (const name of ["../b/out.png", "C:\\out.png", "not-art.json", "active.svg"]) {
+    setImage(name);
+    assert.equal(skins.read("a"), null);
+  }
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+  writeFileSync(join(dir, "local.png"), png);
+  setImage(".\\local.png");
+  assert.equal(skins.resolveAsset("a", "character", 0).mime, "image/png");
+  assert.deepEqual(readSkinPackage(skins.exportPackage("a")).files.get("local.png"), png);
+  writeFileSync(join(skins.dirOf("b"), "out.png"), png);
+  symlinkSync(skins.dirOf("b"), join(dir, "other"), "junction");
+  setImage("other/out.png");
+  assert.equal(skins.resolveAsset("a", "character", 0), null);
+  assert.throws(() => skins.exportPackage("a"), { code: "unsafe-path" });
 });

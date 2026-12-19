@@ -83,11 +83,17 @@ try {
   const url = await new Promise((ok, fail) => {
     timer = setTimeout(() => fail(Error("DSH startup timed out")), 90000);
     let output = "";
-    host.stdout.on("data", data => {
+    const onOutput = data => {
       output += String(data);
       const url = output.match(/dsh web: (http:\/\/127\.0\.0\.1:\d+\S*)/)?.[1];
-      if (url && output.includes("SKIN_WORKSPACE_READY")) { clearTimeout(timer); ok(url); }
-    });
+      if (url && output.includes("SKIN_WORKSPACE_READY")) {
+        clearTimeout(timer);
+        host.stdout.off("data", onOutput);
+        host.stdout.resume();
+        ok(url);
+      }
+    };
+    host.stdout.on("data", onOutput);
     host.once("exit", code => fail(Error("DSH exited " + code)));
   });
   browser = await chromium.launch({ channel: "chrome", headless: true });
@@ -145,6 +151,13 @@ try {
   await btn("导出当前").click();
   const data = readSkinPackage(readFileSync(await (await download).path()));
   assert.deepEqual(data.files, readSkinPackage(readFileSync(sample)).files);
+  const removeStatus = await page.evaluate(async id => {
+    const result = await fetch("/dsh-skin-groups/remove", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: "../" + id }),
+    });
+    return [result.status, (await result.json()).code];
+  }, data.manifest.id);
+  assert.deepEqual(removeStatus, [400, "invalid-id"]);
   await settings.getByRole("combobox", { name: "默认皮肤组" }).selectOption(data.manifest.id);
   const canvas = page.locator("body.dshsg-canvas:not(.dshsg-rgb)");
   await canvas.waitFor();
@@ -162,9 +175,21 @@ try {
   await editor.press("Enter");
   await page.getByText(reply).first().waitFor({ timeout: 35000 });
   const seat = page.locator("[data-conversation-variant=main] [data-composer-seat]").first();
-  await screenshot("conversation", page);
-  assert.deepEqual(await seat.evaluate(el => [getComputedStyle(el).backgroundImage, getComputedStyle(el).backgroundColor]),
-    ["none", "rgba(0, 0, 0, 0)"]);
+  const waitForArtwork = async scheme => {
+    await page.waitForFunction(index => {
+      const bg = document.querySelector(".dshsg-backdrop__background.is-front");
+      const portrait = document.querySelector(".dshsg-backdrop__character.is-front");
+      return portrait?.naturalWidth && bg?.naturalWidth && new URL(bg.src).searchParams.get("index") === index
+        && getComputedStyle(bg).opacity === "1";
+    }, scheme === "dark" ? "1" : "0");
+  };
+  await waitForArtwork("dark");
+  for (const width of [1120, 1800]) {
+    await page.setViewportSize({ width, height: 960 });
+    await screenshot(width === 1800 ? "conversation" : "conversation-narrow", page);
+    assert.deepEqual(await seat.evaluate(el => [getComputedStyle(el).backgroundImage, getComputedStyle(el).backgroundColor]),
+      ["none", "rgba(0, 0, 0, 0)"]);
+  }
   console.log("Offline turn and transparent composer passed");
   for (const [name, key] of [["插件", "plugins"], ["自动化任务", "schedule"], ...(campus ? [["清华校园", "campus"]] : [])]) {
     await btn(name).click();
@@ -181,6 +206,7 @@ try {
       await page.emulateMedia({ colorScheme });
       await page.waitForFunction(dark => document.body.hasAttribute("data-ds-dark-theme") === dark, colorScheme === "dark");
       await canvas.waitFor();
+      await waitForArtwork(colorScheme);
       await screenshot(key + "-" + colorScheme, page);
       const colors = await primary.evaluate(el => [getComputedStyle(el).color, getComputedStyle(el).backgroundColor]);
       assert.deepEqual(colors, key === "campus"
@@ -189,7 +215,25 @@ try {
       if (key === "plugins") {
         const switchColors = await track.evaluate(el => [getComputedStyle(el.firstElementChild).backgroundColor, getComputedStyle(el).backgroundColor]);
         assert.deepEqual(switchColors, colors);
+        const offTrack = panel.locator("button[role=switch][aria-checked=false]").first();
+        assert.notEqual(await offTrack.evaluate(el => getComputedStyle(el).backgroundColor), colors[1]);
+        const custom = await panel.evaluate(el => {
+          const button = document.createElement("button");
+          button.className = "external_switch";
+          button.setAttribute("role", "switch");
+          button.setAttribute("aria-checked", "true");
+          el.append(button);
+          const fill = getComputedStyle(button).backgroundColor;
+          button.remove();
+          return fill;
+        });
+        assert.notEqual(custom, colors[1]);
       }
+      await page.setViewportSize({ width: 1120, height: 880 });
+      await primary.waitFor();
+      await screenshot(key + "-" + colorScheme + "-narrow", page);
+      assert.deepEqual(await primary.evaluate(el => [getComputedStyle(el).color, getComputedStyle(el).backgroundColor]), colors);
+      await page.setViewportSize({ width: 1800, height: 960 });
       console.log(key, colorScheme, colors);
     }
   }
