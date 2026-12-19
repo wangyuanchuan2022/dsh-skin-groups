@@ -39,6 +39,20 @@ function fixture(t, initial) {
   return { skins, state, file };
 }
 
+test("portrait gaze and idle switches persist independently of fade time", t => {
+  const { state, skins, file } = fixture(t);
+  state.patch({ portraitTiming: { a: { fadeMs: 135, idle: false } } });
+  state.patch({ portraitTiming: { a: { gaze: false } } });
+  const saved = new StateStore(file).attachSkins(skins);
+  assert.deepEqual(saved.portraitTiming.a, { fadeMs: 135, idle: false, gaze: false });
+  assert.equal(saved.portraitTiming.b, undefined);
+  assert.deepEqual(readSkinPackage(skins.exportPackage("a")).settings.overrides.portraitTiming, saved.portraitTiming.a);
+  assert.throws(() => skins.patchSettings("a", { portraitTiming: { gaze: 1 } }), { code: "invalid-package-config" });
+  const group = skins.settingsOf("a", { manifest: { characterBase: "base.png",
+    defaults: { portraitTiming: { idle: false } } }, overrides: {} });
+  assert.deepEqual(group.portraitTiming, { idle: false, fadeMs: 0 });
+});
+
 test("per-group patches clamp legacy values and avoid rewriting global state", t => {
   const { state, skins, file } = fixture(t);
   assert.equal(state.get().blur.a.amount, 8);

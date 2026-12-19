@@ -168,9 +168,107 @@ try {
   await enabled.click();
   await canvas.waitFor();
   assert.equal(await enabled.isChecked(), true);
+  const gaze = settings.getByRole("checkbox", { name: "目光跟随" });
+  const idle = settings.getByRole("checkbox", { name: "待机动画" });
+  const eyes = page.locator(".dshsg-eye-anchor canvas");
+  const breathing = page.locator(".dshsg-breath.is-front");
+  const toggle = async (input, checked) => {
+    await input.click();
+    await page.waitForFunction(([el, value]) => !el.disabled && el.checked === value, [await input.elementHandle(), checked]);
+    assert.equal(await input.isChecked(), checked);
+  };
+  await toggle(gaze, false);
+  await toggle(idle, false);
+  await breathing.waitFor({state:"detached"});
+  assert.equal(await eyes.count(), 0);
+  await toggle(gaze, true);
+  await eyes.waitFor({state:"attached"});
+  assert.equal(await breathing.count(), 0);
+  await toggle(idle, true);
+  await breathing.waitFor();
+  await screenshot("portrait-settings", page);
   await page.keyboard.press("Escape");
   await settings.waitFor({ state: "hidden" });
   console.log("Import, cancel, export, bind, disable and re-enable passed");
+  await page.mouse.move(1790, 465);
+  await eyes.waitFor();
+  await page.waitForTimeout(450);
+  const alignment = async () => {
+    const error = await eyes.evaluate(el => {
+      const box = el.getBoundingClientRect();
+      const pair = el.closest(".dshsg-backdrop__portrait-pair");
+      const image = pair.portraitBase.portraitExpression;
+      const r = image.getBoundingClientRect();
+      // Object-fit is resolved before the parent breathes. Measure both axes independently.
+      const stretch = pair.getBoundingClientRect().height / pair.offsetHeight;
+      const scale = Math.min(r.width / image.naturalWidth, r.height / stretch / image.naturalHeight);
+      const left = image.dataset.flipped === "true" ? r.left : r.right - scale * image.naturalWidth;
+      return [box.left - left - scale * 704, box.bottom - r.bottom + scale * stretch * (3105 - 496),
+        box.width - scale * 302, box.height - scale * stretch * 190];
+    });
+    assert.ok(error.every(e => Math.abs(e) < 1), "Eye registration error: " + error);
+  };
+  await alignment();
+  // Measure the dark pupils in the actual canvas, independently of the gaze model.
+  const pupils = () => eyes.evaluate(el => [[82, 127], [226, 84]].map(([x, y]) => {
+    const row = el.getContext("2d").getImageData(x - 16, y - 4, 33, 9).data;
+    let total = 0, count = 0;
+    for (let p = 0; p < row.length; p += 4) {
+      if (row[p + 3] > 170 && row[p] < 44 && row[p + 2] < 100) {
+        total += p / 4 % 33;
+        count++;
+      }
+    }
+    return total / count;
+  }));
+  const right = await pupils();
+  await screenshot("look-right", page);
+  await page.mouse.move(10, 410);
+  await page.waitForTimeout(450);
+  const left = await pupils();
+  assert.ok(right.every((x, i) => x - left[i] > 8), "Pupil positions: " + JSON.stringify({left, right}));
+  await screenshot("look-left", page);
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await eyes.waitFor({state:"hidden"});
+  // A blink is shorter than Playwright's default locator polling interval.
+  await page.waitForFunction(() => document.querySelector(".dshsg-eye-anchor canvas")?.style.visibility === "visible",
+    undefined, { polling: "raf", timeout: 9000 });
+  await eyes.waitFor({state:"hidden",timeout:1500});
+  console.log("Eye alignment, gaze, recentering and spontaneous blink passed");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await eyes.waitFor({state:"detached"});
+  assert.equal(await breathing.count(), 0);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await breathing.waitFor();
+  await eyes.waitFor({ state: "attached" });
+  await breathing.evaluate(el => {
+    const anim = el.getAnimations().find(item => item.animationName === "dshsg-breathe");
+    anim.pause();
+  });
+  const heights = [];
+  for (const offset of [0, .2, .4, .7, .94, 1]) {
+    await breathing.evaluate((el, t) => {
+      const anim = el.getAnimations().find(item => item.animationName === "dshsg-breathe");
+      anim.currentTime = anim.effect.getTiming().duration * t;
+    }, offset);
+    await screenshot("breath-" + Math.round(offset * 100), page);
+    heights.push((await breathing.boundingBox()).height);
+    await alignment();
+  }
+  assert.ok(heights[2] > heights[1] && heights[1] > heights[0] && heights[2] > heights[3] && heights[3] > heights[4]);
+  assert.equal(heights.at(-1), heights[0]);
+  await breathing.evaluate(el => el.getAnimations().find(item => item.animationName === "dshsg-breathe").play());
+  await page.setViewportSize({ width: 1120, height: 1170 });
+  await alignment();
+  await page.setViewportSize({ width: 1800, height: 960 });
+  const range = page.getByRole("slider", { name: "立绘档位" }).first();
+  await range.press("ArrowRight");
+  await eyes.waitFor({state:"detached"});
+  assert.equal(await range.inputValue(), "1");
+  await range.press("ArrowLeft");
+  await eyes.waitFor({state:"attached"});
+  assert.equal(await eyes.count(), 1);
+  console.log("Motion preference, idle keyframes and expression changes passed");
   await editor.fill("检查输入区域");
   await editor.press("Enter");
   await page.getByText(reply).first().waitFor({ timeout: 35000 });
