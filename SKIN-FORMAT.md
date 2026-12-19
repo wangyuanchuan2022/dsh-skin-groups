@@ -274,13 +274,15 @@ v2未知顶层字段拒绝导入；自定义元数据放在 `extensions` 对象�
 | --- | --- |
 | layout | flipped布尔值 |
 | portrait、portraitFlipped | scale 0.2–2；offsetX／offsetY ±400整数px |
-| portraitTiming | fadeMs 为 0–60000 的整数毫秒，gaze（目光跟随）和 idle（呼吸与眨眼）为可选布尔值 |
+| portraitTiming | fadeMs 为 0–60000 的整数毫秒，entrance（开机动画）、gaze（目光跟随）和 idle（呼吸与眨眼）为可选布尔值 |
 | chatPortraitMask | enabled 布尔；threshold（渐变宽度）和 opacity（立绘保留不透明度）为 0–100 的整数百分比；默认关闭 |
 | chatTextPlate | enabled 布尔；color 为 #RRGGBB；opacity 为 0–100 的整数百分比；默认关闭 |
 | background | light／dark为合法0-based背景索引，alpha 0–100，enabled布尔值 |
 | veil、veilFlipped | strength 0–1，shift ±2048整数px，feather 10–100整数%，enabled布尔值 |
 | blur、blurFlipped | amount 0–100 |
 | sceneRules | 原有自动规则数组；文件须属于表情集，条件及阈值不得重复 |
+
+立绘互动的三个开关默认开启，仅适配示例组 `whale-maid-ready-for-duty` 的 1724 × 3105 分层素材。开场使用客户端内置 SVG 路径，不从 ZIP 执行脚本或加载动画。日常表情会在开场睁眼，其他表情保留原画。
 
 正常／反转分别保存构图，背景选择和Alpha共用。反转构图未声明时沿用对称与+200px回退。
 作者可显式声明增强规则，由现有自动切换开关控制；未安装工具对应的规则不触发。

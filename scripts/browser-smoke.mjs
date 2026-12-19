@@ -170,6 +170,8 @@ try {
   assert.equal(await enabled.isChecked(), true);
   const gaze = settings.getByRole("checkbox", { name: "目光跟随" });
   const idle = settings.getByRole("checkbox", { name: "待机动画" });
+  const boot = settings.getByRole("checkbox", { name: "开机动画" });
+  const entrance = page.locator(".dshsg-entrance");
   const eyes = page.locator(".dshsg-eye-anchor canvas");
   const breathing = page.locator(".dshsg-breath.is-front");
   const toggle = async (input, checked) => {
@@ -177,6 +179,8 @@ try {
     await page.waitForFunction(([el, value]) => !el.disabled && el.checked === value, [await input.elementHandle(), checked]);
     assert.equal(await input.isChecked(), checked);
   };
+  await toggle(boot, false);
+  await toggle(boot, true);
   await toggle(gaze, false);
   await toggle(idle, false);
   await breathing.waitFor({state:"detached"});
@@ -190,6 +194,67 @@ try {
   await page.keyboard.press("Escape");
   await settings.waitFor({ state: "hidden" });
   console.log("Import, cancel, export, bind, disable and re-enable passed");
+  assert.equal(await entrance.count(), 0);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await entrance.locator("svg").waitFor({ timeout: 10000 });
+  assert.equal(await breathing.count(), 0);
+  await page.waitForTimeout(1800);
+  await screenshot("boot-lines", page);
+  await page.waitForTimeout(1350);
+  await screenshot("boot-color", page);
+  const registration = await page.waitForFunction(() => {
+    const stage = document.querySelector(".dshsg-entrance");
+    if (!stage) return { error: "No handoff frame" };
+    if (Number(stage.style.opacity) >= .99) return;
+    const live = document.querySelector(".dshsg-backdrop__portrait-pair.is-front").portraitBase;
+    const a = live.getBoundingClientRect(), b = stage.querySelector("img").getBoundingClientRect();
+    const scale = Math.min(a.width / live.naturalWidth, a.height / live.naturalHeight);
+    const left = live.dataset.flipped === "true" ? a.left : a.right - scale * live.naturalWidth;
+    return { delta: Math.max(Math.abs(left - b.left), Math.abs(a.bottom - b.bottom),
+      Math.abs(scale * live.naturalWidth - b.width)) };
+  }, undefined, { polling: "raf", timeout: 7000 });
+  const handoff = await registration.jsonValue();
+  assert.ok(handoff.delta < 1, "Boot alignment: " + JSON.stringify(handoff));
+  await entrance.waitFor({ state: "detached", timeout: 7500 });
+  await breathing.waitFor();
+  await screenshot("boot-end", page);
+  const setEntrance = async checked => {
+    // The portrait mounts before DSH has restored the active workspace and its dialogs.
+    await editor.waitFor();
+    await btn("账号菜单").click();
+    await page.getByRole("menuitem", { name: "设置" }).click();
+    await page.getByText("皮肤组", { exact: true }).first().click();
+    await boot.waitFor();
+    assert.equal(await boot.isChecked(), !checked);
+    await toggle(boot, checked);
+    await page.keyboard.press("Escape");
+    await settings.waitFor({ state: "hidden" });
+  };
+  await setEntrance(false);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.locator(".dshsg-backdrop__portrait-pair.is-front").waitFor();
+  assert.equal(await entrance.count(), 0);
+  await breathing.waitFor();
+  await setEntrance(true);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.locator(".dshsg-backdrop__portrait-pair.is-front").waitFor();
+  assert.equal(await entrance.count(), 0);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await breathing.waitFor();
+  assert.equal(await entrance.count(), 0);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await entrance.waitFor();
+  await page.keyboard.press("Enter");
+  await entrance.waitFor({ state: "detached", timeout: 1500 });
+  await breathing.waitFor();
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await entrance.waitFor();
+  await page.mouse.click(900, 480);
+  await entrance.waitFor({ state: "detached", timeout: 1500 });
+  await editor.waitFor();
+  await breathing.waitFor();
+  console.log("Portrait entrance, reduced motion, handoff, key and click to skip passed", handoff);
   await page.mouse.move(1790, 465);
   await eyes.waitFor();
   await page.waitForTimeout(450);
