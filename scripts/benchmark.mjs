@@ -72,7 +72,7 @@ try {
   });
   const getState = async () => {
     let body;
-    await handler({ method: "GET", url: "/dsh-skin-groups/state", headers: { host: "localhost" } },
+    await handler({ method: "GET", url: "/dsh-skin-groups/state?compact=1", headers: { host: "localhost" } },
       { writeHead: status => assert.equal(status, 200), end: data => { body = data; } });
     return body;
   };

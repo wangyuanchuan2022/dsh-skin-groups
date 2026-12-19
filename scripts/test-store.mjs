@@ -5,6 +5,24 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SkinStore, StateStore } from "../lib/store.js";
 import { zip } from "../lib/zip.js";
+import { deriveTokenValues, parseHex } from "../lib/tokens.js";
+
+test("derived primary button text stays legible at rest and on hover", () => {
+  const brightness = color => parseHex(color).reduce((total, channel, i) => {
+    const s = channel / 255;
+    return total + [0.2126, 0.7152, 0.0722][i] * (s <= .04045 ? s / 12.92 : ((s + .055) / 1.055) ** 2.4);
+  }, .05);
+  const colors = ["#4a6dc7", "#82abff", "#007fff", "#00ff00", "#ff0000"];
+  for (let n = 0; n < 256; n++) colors.push("#" + n.toString(16).padStart(2, "0").repeat(3));
+  for (const accent of colors) {
+    const values = deriveTokenValues({ accent });
+    const text = brightness(values["--dsw-alias-label-primary-foreground"]);
+    for (const state of ["fill", "hover"]) {
+      const fill = brightness(values["--dsw-alias-button-primary-" + state]);
+      assert.ok(Math.max(text / fill, fill / text) >= 4.5, accent + " " + state);
+    }
+  }
+});
 
 function fixture(t, initial) {
   const root = mkdtempSync(join(tmpdir(), "skin-state-"));
@@ -71,4 +89,27 @@ test("the published browser bundle embeds the tested branding source", () => {
   const source = readFileSync(new URL("../lib/brand-client.js", import.meta.url), "utf8");
   assert.equal(embedded.split("\n").slice(2).join("\n").replace(/^    /gm, "").trim(),
     source.replace(/^export /gm, "").trim());
+});
+
+test("settings invalidate replacement checks but keep the artwork URL stable", t => {
+  const { skins } = fixture(t);
+  const before = skins.revisions(skins.read("a"));
+  const candidate = skins.preview(skins.exportPackage("a"));
+  skins.patchSettings("a", { blur: { amount: 9 } });
+  const after = skins.revisions(skins.read("a"));
+  assert.equal(after.assetRevision, before.assetRevision);
+  assert.notEqual(after.revision, before.revision);
+  assert.throws(() => skins.commitPreview(candidate.preview.id, { replace: true, sizes: [] }), { code: "stale-target" });
+  assert.equal(skins.settingsOf("a").blur.amount, 9);
+});
+
+test("a canceled import cannot discard a newer preview in a different window", t => {
+  const { skins } = fixture(t);
+  const first = skins.preview(skins.exportPackage("a")).preview;
+  const second = skins.preview(skins.exportPackage("b")).preview;
+  skins.clearPreview(first.id);
+  assert.equal(skins.commitPreview(second.id, { sizes: [], replace: true }).id, "b");
+  const last = skins.preview(skins.exportPackage("a")).preview;
+  skins.clearPreview(last.id);
+  assert.throws(() => skins.commitPreview(last.id, { sizes: [], replace: true }), { code: "preview-expired" });
 });
