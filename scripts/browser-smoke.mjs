@@ -203,6 +203,14 @@ try {
   assert.equal(await entrance.count(), 0);
   await page.reload({ waitUntil: "domcontentloaded" });
   await entrance.locator("svg").waitFor({ timeout: 10000 });
+  const effects = await entrance.evaluate(stage => ({
+    elements: stage.querySelectorAll("*").length,
+    particles: stage.querySelectorAll("svg circle").length,
+    surface: [...stage.querySelectorAll("canvas")].map(c => c.width * c.height).sort((a,b) => b - a)[0],
+  }));
+  assert.equal(effects.particles, 0, "Particles should share a canvas");
+  assert.ok(effects.elements < 200 && effects.surface > 300000 && effects.surface <= 1440 * 900,
+    "Unexpected entrance cost " + JSON.stringify(effects));
   const beams = await entrance.locator("svg path[data-beam]").evaluateAll(paths => paths.map(path => {
     const from = path.getPointAtLength(0);
     const length = path.getTotalLength();
@@ -356,7 +364,7 @@ try {
   await alignment();
   await page.setViewportSize({ width: 1800, height: 960 });
   const range = page.getByRole("slider", { name: "立绘档位" }).first();
-  // Read the SVG displacement texture in portrait coordinates. Only the upturned tip bends.
+  // Sample both lobes, their junction, the short moving section below, and the fixed edges.
   const vectors = await rig.locator("filter").evaluate(async filter => {
     const image = new Image();
     image.src = filter.querySelector("feImage").href.baseVal;
@@ -369,11 +377,14 @@ try {
     const sample = (x, y) => [...ctx.getImageData(
       (x - filter.x.baseVal.value) * image.width / filter.width.baseVal.value,
       (y - filter.y.baseVal.value) * image.height / filter.height.baseVal.value, 1, 1).data].slice(0, 2);
-    return [sample(1614, 1406), sample(1640, 1560), sample(1400, 1640), sample(1580, 2000)];
+    return [sample(1614, 1406), sample(1640, 1560), sample(1400, 1640), sample(1490, 1730),
+      sample(1580, 1800), sample(1600, 1890), sample(1320, 1640), sample(1590, 2060)];
   });
-  assert.ok(vectors.every(([, dy]) => dy === 128), "Tail must swing horizontally");
+  assert.ok(vectors.slice(0, 6).every(([dx, dy]) => dx - 128 > Math.abs(dy - 128)),
+    "The whole fluke should sway predominantly sideways");
   assert.ok(vectors[0][0] > vectors[1][0] && vectors[1][0] > 128);
-  assert.deepEqual(vectors.slice(2), [[128, 128], [128, 128]], "Root and lower fin must stay still");
+  assert.ok(vectors[3][0] > vectors[4][0] && vectors[4][0] > vectors[5][0]);
+  assert.deepEqual(vectors.slice(6), [[128, 128], [128, 128]], "Skirt edge and lower tail must stay still");
   const tip = await rig.locator("svg").evaluate(el => {
     const p = new DOMPoint(1647, 1560).matrixTransform(el.getScreenCTM());
     return [p.x, p.y];
