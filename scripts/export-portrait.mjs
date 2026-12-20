@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { readSkinPackage } from "../lib/store.js";
+import { entranceLines } from "../lib/entrance.cjs";
 
 const { chromium } = createRequire(import.meta.url)("playwright-core");
 const [output, expression = "cha_normal.png"] = process.argv.slice(2);
@@ -15,8 +16,8 @@ const part = name => code.split("// <portrait-" + name + ">")[1].split("// </por
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 try {
   const page = await browser.newPage();
-  await page.addScriptTag({ content: part("life") + part("entrance") });
-  const { text, count, delta, first } = await page.evaluate(async ([base, face]) => {
+  await page.addScriptTag({ content: part("life") });
+  const { text, count, delta, first } = await page.evaluate(async ([base, face, entranceLines]) => {
     const { svg } = portraitRig(base, face, "mingyue-");
     svgNode(svg, "title").textContent = "溟月 · 鲸鱼女仆";
     svgNode(svg, "desc").textContent = "原型 上善无形 https://space.bilibili.com/4456176 · 二创 ZipZipPipe https://space.bilibili.com/4168597 · 原图分层、路径描线及尾鳍位移图 · CC BY-NC-SA 4.0 https://creativecommons.org/licenses/by-nc-sa/4.0/";
@@ -53,7 +54,7 @@ try {
       delta = Math.max(delta, diff);
     }
     return { text, count, delta, first };
-  }, [uri(manifest.characterBase), uri(expression)]);
+  }, [uri(manifest.characterBase), uri(expression), entranceLines]);
   console.log(expression, { count, delta, first });
   assert.equal(count, 0, "Layered SVG differs from the source composite");
   writeFileSync(output, text);

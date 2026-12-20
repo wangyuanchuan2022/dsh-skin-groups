@@ -128,6 +128,8 @@ try {
   await page.getByRole("menuitem", { name: "设置" }).click();
   await page.getByText("皮肤组", { exact: true }).first().click();
   const settings = page.locator(".dshsg-page"), upload = settings.locator("input[type=file]");
+  const boot = settings.getByRole("switch", { name: "开机动画" });
+  assert.equal(await boot.count(), 0);
   await upload.setInputFiles({ name: "empty.zip", mimeType: "application/zip", buffer: Buffer.alloc(0) });
   await settings.getByText(/ZIP 文件为空/).waitFor();
   await page.evaluate(() => {
@@ -165,12 +167,12 @@ try {
   await enabled.click();
   await page.locator("body:not(.dshsg-canvas)").waitFor();
   assert.equal(await enabled.isChecked(), false);
+  await boot.waitFor();
   await enabled.click();
   await canvas.waitFor();
   assert.equal(await enabled.isChecked(), true);
   const gaze = settings.getByRole("checkbox", { name: "目光跟随" });
   const idle = settings.getByRole("checkbox", { name: "待机动画" });
-  const boot = settings.getByRole("checkbox", { name: "开机动画" });
   const fin = settings.getByRole("checkbox", { name: "尾鳍互动" });
   const rig = page.locator(".dshsg-backdrop__portrait-pair.is-front .dshsg-tail-anchor");
   const entrance = page.locator(".dshsg-entrance");
@@ -181,8 +183,15 @@ try {
     await page.waitForFunction(([el, value]) => !el.disabled && el.checked === value, [await input.elementHandle(), checked]);
     assert.equal(await input.isChecked(), checked);
   };
+  const screenshotSwitch = async name => {
+    await boot.evaluate(el => Promise.all(el.getAnimations({ subtree: true }).map(a => a.finished)));
+    await screenshot(name, page);
+  };
   await toggle(boot, false);
+  await settings.getByText(/下次打开网页时不加载开机动画/).waitFor();
+  await screenshotSwitch("entrance-off");
   await toggle(boot, true);
+  await screenshotSwitch("entrance-on");
   await toggle(fin, false);
   await rig.waitFor({state:"detached"});
   await toggle(fin, true);
@@ -201,8 +210,27 @@ try {
   await settings.waitFor({ state: "hidden" });
   console.log("Import, cancel, export, bind, disable and re-enable passed");
   assert.equal(await entrance.count(), 0);
-  await page.reload({ waitUntil: "domcontentloaded" });
-  await entrance.locator("svg").waitFor({ timeout: 10000 });
+  // The first frame must be independent of the client's state request. Never let a
+  // successful fast response disguise a flash of the host's loading screen.
+  let releaseState;
+  const paused = new Promise(resolve => { releaseState = resolve; });
+  const stateRequest = page.waitForRequest("**/dsh-skin-groups/state?compact=1");
+  await page.route("**/dsh-skin-groups/state?compact=1", async route => {
+    await paused;
+    await route.fallback();
+  }, { times: 1 });
+  let opening;
+  try {
+    const response = await page.reload({ waitUntil: "commit" });
+    assert.match(await response.text(), /drawEntranceLight/);
+    await entrance.locator("svg").waitFor({ timeout: 5000 });
+    opening = await entrance.elementHandle();
+    await stateRequest;
+    assert.equal(await entrance.getAttribute("data-phase"), "drawing");
+    assert.ok(await entrance.evaluate(stage => stage.contains(document.elementFromPoint(innerWidth / 2, innerHeight / 2))));
+  } finally {
+    releaseState();
+  }
   const effects = await entrance.evaluate(stage => ({
     elements: stage.querySelectorAll("*").length,
     particles: stage.querySelectorAll("svg circle").length,
@@ -225,16 +253,45 @@ try {
   }));
   assert.deepEqual(beams.map(b => [Math.round(b.x), Math.round(b.y), b.dx, b.dy]),
     [[0, 382, 1, -1], [960, 185, -1, 1], [0, 33, 1, 1], [960, 266, -1, 1]]);
-  assert.ok(beams.every(b => b.low < .86), "A light trail fell below the sleeves");
+  assert.ok(beams.every(b => b.low < .86), "A light trail fell below the hair");
   const seams = await entrance.locator("svg path[data-seam]").evaluateAll(paths => paths.map(path => {
     const from = path.getPointAtLength(0), to = path.getPointAtLength(path.getTotalLength());
     return { start: [from.x, from.y], end: [to.x, to.y] };
   }));
-  assert.deepEqual(seams.map(s => s.start), [[661, 782], [1180, 792]]);
-  assert.deepEqual(beams.slice(0, 2).map(b => b.end), seams.map(s => s.start));
-  assert.ok([...seams, ...beams.slice(2)].every(({ end: [x, y] }) => Math.hypot(x - 937, y - 655) < .1));
+  assert.deepEqual(seams.map(s => s.start), [[512, 750], [1318, 742], [503, 569], [1293, 430]]);
+  assert.deepEqual(beams.map(b => b.end), seams.map(s => s.start));
+  assert.ok(seams.every(({ end: [x, y] }) => (x < 650 || x > 1050) && y < 610));
   assert.equal(await breathing.count(), 0);
-  await page.waitForTimeout(1800);
+  await entrance.locator("img").first().waitFor({ state: "attached" });
+  assert.ok(await opening.evaluate(el => el.isConnected && el.dataset.phase === "bound"), "Opening must not restart");
+  // Sample all four beams and their satellite strands against the actual PNG.
+  // Only the last four source pixels may touch the anti-aliased outer contour.
+  const crossings = await opening.evaluate(async el => {
+    const base = el.querySelector("img");
+    await base.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = base.naturalWidth;
+    canvas.height = base.naturalHeight;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(base, 0, 0);
+    const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const hits = [];
+    for (const beam of el.querySelectorAll("path[data-beam]")) {
+      for (const path of [...beam.parentNode.children].slice(0, 3)) {
+        const length = path.getTotalLength();
+        for (let i = 0; i < length - 4; i += 2) {
+          const { x, y } = path.getPointAtLength(i);
+          if (x < 0 || x >= canvas.width || y < 0 || y >= canvas.height) continue;
+          if (data[(Math.floor(y) * canvas.width + Math.floor(x)) * 4 + 3] > 60) {
+            hits.push([beam.dataset.beam, x, y]);
+            break;
+          }
+        }
+      }
+    }
+    return hits;
+  });
+  assert.deepEqual(crossings, []);
   await screenshot("boot-lines", page);
   await page.waitForTimeout(1350);
   await screenshot("boot-color", page);
@@ -267,11 +324,22 @@ try {
     await settings.waitFor({ state: "hidden" });
   };
   await setEntrance(false);
-  await page.reload({ waitUntil: "domcontentloaded" });
+  const disabledPage = await page.reload({ waitUntil: "domcontentloaded" });
+  assert.doesNotMatch(await disabledPage.text(), /drawEntranceLight|__dshsgEntrance|dshsg-dusk/);
+  assert.equal(await page.evaluate(() => "__dshsgEntrance" in window), false);
   await page.locator(".dshsg-backdrop__portrait-pair.is-front").waitFor();
   assert.equal(await entrance.count(), 0);
   await breathing.waitFor();
   await setEntrance(true);
+  // A failed base image must release the screen immediately, before the safety timer.
+  const baseURL = url => url.pathname === "/dsh-skin-groups/asset" && url.searchParams.get("kind") === "base";
+  await page.route(baseURL, route => route.abort("failed"));
+  const broken = page.waitForEvent("requestfailed", request => baseURL(new URL(request.url())));
+  await page.reload({ waitUntil: "commit" });
+  await entrance.waitFor();
+  await broken;
+  await entrance.waitFor({ state: "detached", timeout: 3000 });
+  await page.unroute(baseURL);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.locator(".dshsg-backdrop__portrait-pair.is-front").waitFor();
