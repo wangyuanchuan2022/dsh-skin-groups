@@ -380,11 +380,13 @@ try {
     return [sample(1614, 1406), sample(1640, 1560), sample(1400, 1640), sample(1490, 1730),
       sample(1580, 1800), sample(1600, 1890), sample(1320, 1640), sample(1590, 2060)];
   });
-  assert.ok(vectors.slice(0, 6).every(([dx, dy]) => dx - 128 > Math.abs(dy - 128)),
+  assert.ok(vectors.slice(0, 6).every(([dx, dy]) => Math.abs(dx - 128) > Math.abs(dy - 128)),
     "The whole fluke should sway predominantly sideways");
-  assert.ok(vectors[0][0] > vectors[1][0] && vectors[1][0] > 128);
-  assert.ok(vectors[3][0] > vectors[4][0] && vectors[4][0] > vectors[5][0]);
-  assert.deepEqual(vectors.slice(6), [[128, 128], [128, 128]], "Skirt edge and lower tail must stay still");
+  assert.ok(vectors[0][0] < vectors[1][0] && vectors[1][0] < 128);
+  assert.ok(vectors[3][0] < vectors[4][0] && vectors[4][0] < vectors[5][0]);
+  assert.ok(vectors[6][0] < 60, "The lobe behind the apron must move freely");
+  assert.deepEqual(vectors[7], [128, 128], "The lower tail must stay still");
+  assert.equal(await rig.locator('g[id$="-body"]').getAttribute("filter"), null, "Keep the skirt outside the bend filter");
   const tip = await rig.locator("svg").evaluate(el => {
     const p = new DOMPoint(1647, 1560).matrixTransform(el.getScreenCTM());
     return [p.x, p.y];
@@ -395,7 +397,7 @@ try {
     Number(node.getAttribute("scale")) > n, [await bend.elementHandle(), threshold], { timeout: 1800 });
   await swing(40);
   await page.mouse.click(...tip);
-  await swing(88);
+  await swing(145);
   await screenshot("tail-flick", page);
   await page.waitForFunction(node => Number(node.getAttribute("scale")) < -88,
     await bend.elementHandle(), { timeout: 1800 });
@@ -431,6 +433,37 @@ try {
       ["none", "rgba(0, 0, 0, 0)"]);
   }
   console.log("Offline turn and transparent composer passed");
+  const checkSidebar = async (name, leftOpen, rightOpen) => {
+    // Width alone doesn't detect a translated column after both sidebars hit their limits.
+    await page.waitForFunction(([leftOpen, rightOpen]) => {
+      const main = document.querySelector('[data-conversation-content][data-conversation-variant="main"]');
+      const frame = main?.closest('[class*="_frame"]');
+      const image = document.querySelector(".dshsg-backdrop__portrait-pair.is-front")?.portraitBase;
+      if (!frame || !image || !document.querySelector(".dshsg-tail-anchor")) return false;
+      const rect = main.getBoundingClientRect(), box = image.getBoundingClientRect();
+      const center = (box.left + box.right) / 2;
+      const right = parseFloat(getComputedStyle(image).getPropertyValue("--dshsg-panel-width"));
+      return (leftOpen ? rect.left > 260 : rect.left < 70)
+        && (rightOpen ? rect.right < innerWidth - 250 : rect.right >= innerWidth - 1)
+        && Math.abs(rect.right + right - innerWidth) < 1
+        && getComputedStyle(frame).backgroundColor === "rgba(0, 0, 0, 0)"
+        && center > rect.left + 24 && center < rect.right - 24;
+    }, [leftOpen, rightOpen], { timeout: 6000 });
+    await alignment();
+    await screenshot(name, page);
+  };
+  await btn("打开右侧边栏").click();
+  await checkSidebar("sidebar-both", true, true);
+  await btn("收起侧边栏").click();
+  await checkSidebar("sidebar-right", false, true);
+  await btn("打开侧边栏").click();
+  await page.setViewportSize({ width: 1250, height: 960 });
+  await checkSidebar("sidebar-narrow", true, true);
+  await btn("收起右侧边栏").click();
+  await checkSidebar("sidebar-restored", true, false);
+  await page.setViewportSize({ width: 1800, height: 960 });
+  await checkSidebar("sidebar-wide", true, false);
+  console.log("Left and right sidebar toggles, narrow window and portrait restoration passed");
   for (const [name, key] of [["插件", "plugins"], ["自动化任务", "schedule"], ...(campus ? [["清华校园", "campus"]] : [])]) {
     await btn(name).click();
     const panel = page.locator("[data-global-panel]");
