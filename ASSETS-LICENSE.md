@@ -7,6 +7,7 @@
 | [鲸鱼女仆·随时待命皮肤 ZIP](skin/whale-maid-ready-for-duty-current.zip) | 含改编立绘、表情差分和背景；仓库保留指定 ZIP 原字节与包内授权声明，不改原图、声明及清单。 |
 | [icon.png](icon.png) | 参照本皮肤鲸鱼女仆立绘重绘的插件图标剪影，并非原作原图。 |
 | [开场线稿](lib/client.js) 中的 `entranceLines` | 依照示例皮肤立绘手工描绘的 SVG 路径。开场在原画上叠加描线、光带、粒子和眼部动作。 |
+| [分层立绘](scripts/export-portrait.mjs) 及其预览 | 沿用示例皮肤原画纹理，以 SVG 裁切身体、尾鳍和表情部件，叠加鳍尖摆动、眼神跟随及开场描线。 |
 
 - 形象二创：[ZipZipPipe](https://space.bilibili.com/4168597)。
 - 原型：[上善无形](https://space.bilibili.com/4456176) 的原创角色「溟月」。

@@ -171,6 +171,8 @@ try {
   const gaze = settings.getByRole("checkbox", { name: "目光跟随" });
   const idle = settings.getByRole("checkbox", { name: "待机动画" });
   const boot = settings.getByRole("checkbox", { name: "开机动画" });
+  const fin = settings.getByRole("checkbox", { name: "尾鳍互动" });
+  const rig = page.locator(".dshsg-backdrop__portrait-pair.is-front .dshsg-tail-anchor");
   const entrance = page.locator(".dshsg-entrance");
   const eyes = page.locator(".dshsg-eye-anchor canvas");
   const breathing = page.locator(".dshsg-breath.is-front");
@@ -181,6 +183,10 @@ try {
   };
   await toggle(boot, false);
   await toggle(boot, true);
+  await toggle(fin, false);
+  await rig.waitFor({state:"detached"});
+  await toggle(fin, true);
+  await rig.waitFor({state:"attached"});
   await toggle(gaze, false);
   await toggle(idle, false);
   await breathing.waitFor({state:"detached"});
@@ -197,6 +203,28 @@ try {
   assert.equal(await entrance.count(), 0);
   await page.reload({ waitUntil: "domcontentloaded" });
   await entrance.locator("svg").waitFor({ timeout: 10000 });
+  const beams = await entrance.locator("svg path[data-beam]").evaluateAll(paths => paths.map(path => {
+    const from = path.getPointAtLength(0);
+    const length = path.getTotalLength();
+    const to = path.getPointAtLength(length);
+    const step = path.getPointAtLength(10);
+    const matrix = path.getScreenCTM();
+    const point = from.matrixTransform(matrix);
+    const low = Math.max(...Array.from({length: 101}, (_, i) =>
+      path.getPointAtLength(length * i / 100).matrixTransform(matrix).y / innerHeight));
+    return { x: point.x * 960 / innerWidth, y: point.y * 540 / innerHeight,
+      dx: Math.sign(step.x - from.x), dy: Math.sign(step.y - from.y), end: [to.x, to.y], low };
+  }));
+  assert.deepEqual(beams.map(b => [Math.round(b.x), Math.round(b.y), b.dx, b.dy]),
+    [[0, 382, 1, -1], [960, 185, -1, 1], [0, 33, 1, 1], [960, 266, -1, 1]]);
+  assert.ok(beams.every(b => b.low < .86), "A light trail fell below the sleeves");
+  const seams = await entrance.locator("svg path[data-seam]").evaluateAll(paths => paths.map(path => {
+    const from = path.getPointAtLength(0), to = path.getPointAtLength(path.getTotalLength());
+    return { start: [from.x, from.y], end: [to.x, to.y] };
+  }));
+  assert.deepEqual(seams.map(s => s.start), [[661, 782], [1180, 792]]);
+  assert.deepEqual(beams.slice(0, 2).map(b => b.end), seams.map(s => s.start));
+  assert.ok([...seams, ...beams.slice(2)].every(({ end: [x, y] }) => Math.hypot(x - 937, y - 655) < .1));
   assert.equal(await breathing.count(), 0);
   await page.waitForTimeout(1800);
   await screenshot("boot-lines", page);
@@ -302,6 +330,7 @@ try {
   console.log("Eye alignment, gaze, recentering and spontaneous blink passed");
   await page.emulateMedia({ reducedMotion: "reduce" });
   await eyes.waitFor({state:"detached"});
+  assert.equal(await rig.count(), 0);
   assert.equal(await breathing.count(), 0);
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await breathing.waitFor();
@@ -327,6 +356,43 @@ try {
   await alignment();
   await page.setViewportSize({ width: 1800, height: 960 });
   const range = page.getByRole("slider", { name: "立绘档位" }).first();
+  // Read the SVG displacement texture in portrait coordinates. Only the upturned tip bends.
+  const vectors = await rig.locator("filter").evaluate(async filter => {
+    const image = new Image();
+    image.src = filter.querySelector("feImage").href.baseVal;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(image, 0, 0);
+    const sample = (x, y) => [...ctx.getImageData(
+      (x - filter.x.baseVal.value) * image.width / filter.width.baseVal.value,
+      (y - filter.y.baseVal.value) * image.height / filter.height.baseVal.value, 1, 1).data].slice(0, 2);
+    return [sample(1614, 1406), sample(1640, 1560), sample(1400, 1640), sample(1580, 2000)];
+  });
+  assert.ok(vectors.every(([, dy]) => dy === 128), "Tail must swing horizontally");
+  assert.ok(vectors[0][0] > vectors[1][0] && vectors[1][0] > 128);
+  assert.deepEqual(vectors.slice(2), [[128, 128], [128, 128]], "Root and lower fin must stay still");
+  const tip = await rig.locator("svg").evaluate(el => {
+    const p = new DOMPoint(1647, 1560).matrixTransform(el.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.move(...tip);
+  const bend = rig.locator("feDisplacementMap");
+  const swing = async threshold => page.waitForFunction(([node, n]) =>
+    Number(node.getAttribute("scale")) > n, [await bend.elementHandle(), threshold], { timeout: 1800 });
+  await swing(40);
+  await page.mouse.click(...tip);
+  await swing(88);
+  await screenshot("tail-flick", page);
+  await page.waitForFunction(node => Number(node.getAttribute("scale")) < -88,
+    await bend.elementHandle(), { timeout: 1800 });
+  await screenshot("tail-return", page);
+  assert.equal(await range.inputValue(), "0", "Tail taps must not switch expressions");
+  await rig.waitFor({ state: "hidden", timeout: 3800 });
+  assert.equal(await rig.evaluate(el => el.parentNode.portraitBase.style.clipPath), "");
+  console.log("Tail hover, tap, return and motion preference passed");
   await range.press("ArrowRight");
   await eyes.waitFor({state:"detached"});
   assert.equal(await range.inputValue(), "1");
