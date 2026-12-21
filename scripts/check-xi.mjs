@@ -99,6 +99,35 @@ try {
       });
     }
     const paint=createRenderer(view,image,{...model,meshes:[hair]});
+    // Inspect the overlap in head space. Back hair and the collar can
+    // hide a cut edge in the composite even when it misses the temple.
+    const earView=canvas.cloneNode(), blank=canvas.cloneNode();
+    const ears=createRenderer(earView,blank,{...model,layers:blank,meshes:model.meshes.filter(m=>m.id===2 || m.id===3)});
+    const earGL=earView.getContext("webgl2");
+    const fins=new Uint8Array(width*400*4);
+    const roots={rows:0,minimum:[Infinity,Infinity],missed:[0,0]};
+    function checkRoots(state) {
+      ears(state);
+      const bottom=canvas.height-740;
+      earGL.readPixels(400,bottom,width,400,earGL.RGBA,earGL.UNSIGNED_BYTE,fins);
+      if (earGL.getError()) throw Error("Failed to read ear coverage");
+      const c=Math.cos(state.roll),s=Math.sin(state.roll);
+      // The left fin starts higher. Include both blue and white rows.
+      for(const side of [0,1]) for(let y=side?410:370;y<=475;y++) {
+        let run=0,best=0;
+        for(let d=120;d<=280;d++) {
+          const dx=side?d:-d, dy=y-590;
+          const x=Math.round(510+state.x+dx*c-dy*s);
+          const row=canvas.height-101-Math.round(590+state.y+dx*s+dy*c);
+          const i=4*(row*width+x)+3;
+          run=fins[i-4*bottom*width]>=200 && rgba[i]>=200 ? run+1 : 0;
+          best=Math.max(best,run);
+        }
+        roots.rows++;
+        roots.minimum[side]=Math.min(roots.minimum[side],best);
+        if (best<5) roots.missed[side]++;
+      }
+    }
     let minConnected=1, lowest=0;
     function probe(roll,yaw,pitch) {
       const state={...neutral,roll,drapeRoll:roll,yaw,pitch,weights:{["turn"+yaw+","+pitch]:1}};
@@ -117,6 +146,7 @@ try {
       paint(state);
       context.readPixels(400,0,width,height,context.RGBA,context.UNSIGNED_BYTE,rgba);
       if (context.getError()) throw Error("Failed to read hair coverage");
+      checkRoots(state);
       // Flood from the crown, ignoring soft shadows, fine flyaways and
       // antialiasing. Count the connected fraction of each hanging lock.
       seen.fill(0);
@@ -366,7 +396,7 @@ try {
         render(scenes.frame(t),name);
       }
     }
-    return {facial,frames,holes,first,tabs,gaps,tips,stray,front,tilt,left,right,minConnected,lowest,maxStep,release,presses,error:gl.getError(),url:sheet.toDataURL()};
+    return {roots,facial,frames,holes,first,tabs,gaps,tips,stray,front,tilt,left,right,minConnected,lowest,maxStep,release,presses,error:gl.getError(),url:sheet.toDataURL()};
   },pkg.manifest.characters.map(file=>file.slice(4,-4)));
   const {url,...stats}=report;
   if(out)writeFileSync(join(out,"poses.png"),Buffer.from(url.split(",")[1],"base64"));
@@ -392,6 +422,7 @@ try {
   }
   assert.equal(stats.holes,0);
   assert.deepEqual(stats.tabs,[0,0]);
+  assert.deepEqual(stats.roots.missed,[0,0],"both fins must tuck under the front hair");
   assert.equal(stats.gaps,0);
   assert.ok(stats.tips.every(n=>n>500));
   assert.equal(stats.stray,0);
