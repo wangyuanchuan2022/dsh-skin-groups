@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { Temper, Spring, hitZone } from "../lib/xi/motion.js";
-import { unpackHead } from "../lib/xi/render.js";
+import { unpackHead, mouthShape } from "../lib/xi/render.js";
 
 const fresh = () => new Temper(0, {idle:true,gaze:true});
 const run = (pose,start,end) => {
@@ -109,4 +109,40 @@ test("five visemes use different gate geometry and return to rest", () => {
     shapes.add(gate.deltas[key][1].join(","));
   }
   assert.equal(shapes.size,5);
+});
+
+test("rounded, spread and open keys blend into a single resting mouth", () => {
+  const [a,i,u,e,o]=[..."AIUEO"].map(k=>mouthShape({[k]:1}));
+  assert.ok(a.height>e.height && e.height>i.height && i.teeth>u.teeth);
+  assert.ok(u.width<o.width && o.width<e.width && u.height<o.height && o.round>.7);
+  assert.equal(mouthShape({}).height,0);
+  assert.ok(mouthShape({brow1:.8}).curl>.9 && mouthShape({"brow-1":.8}).curl<-.9);
+  const pose=fresh();
+  assert.ok(mouthShape(pose.frame(0).weights).height>30);
+  let prev=mouthShape(run(pose,0,2100).weights);
+  assert.equal(prev.height,0);
+  for (const [j,k] of [..."AIUEO"].entries()) {
+    const now=2100+j*400;
+    pose.say(k,400,now);
+    for(let f=0;f<24;f++){
+      const {weights}=pose.frame(now+f*1000/60);
+      const lip=mouthShape(weights);
+      assert.ok(lip.width>10 && lip.height>=0 && lip.height<50);
+      if(j>0) assert.ok(lip.height>4,"no false closure between vowels");
+      assert.ok(Math.abs(lip.height-prev.height)<11 && Math.abs(lip.width-prev.width)<7);
+      prev=lip;
+    }
+  }
+  assert.equal(mouthShape(run(pose,4100,4900).weights).height,0);
+});
+
+test("the same articulation at 30, 60 or 144 Hz gives the same aperture", () => {
+  const heights=[30,60,144].map(rate=>{
+    const pose=fresh();
+    run(pose,0,2200);
+    pose.say("A",500,2200);
+    for(let i=1;i<rate/6;i++)pose.frame(2200+i*1000/rate);
+    return mouthShape(pose.frame(2200+1000/6).weights).height;
+  });
+  assert.ok(Math.max(...heights)-Math.min(...heights)<.001);
 });
