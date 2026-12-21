@@ -20,7 +20,7 @@ try {
     if (path==="/") return route.fulfill({contentType:"text/html",
       body:'<canvas width="1724" height="862"></canvas><img src="/original.png">'});
     if (path==="/original.png") return route.fulfill({body:pkg.files.get(pkg.manifest.characterBase),contentType:"image/png"});
-    if (["/render.js","/motion.js","/poses.gz","/atlas.webp"].includes(path)) return route.fulfill({path:"lib/xi"+path});
+    if (["/render.js","/motion.js","/poses.gz","/atlas.webp","/shoulders.webp"].includes(path)) return route.fulfill({path:"lib/xi"+path});
     return route.abort();
   });
   await page.goto("http://localhost/");
@@ -48,7 +48,7 @@ try {
     }
     const tabs=[tabAlpha(2,465,741),tabAlpha(3,1154,775)];
     const draw=createRenderer(canvas,image,model);
-    model.atlas.close();
+    model.close();
     const gl=canvas.getContext("webgl2");
     const pixels=new Uint8Array(360*265*4);
     const sheet=document.createElement("canvas");
