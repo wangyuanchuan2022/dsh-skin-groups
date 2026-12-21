@@ -53,6 +53,17 @@ test("portrait gaze and idle switches persist independently of fade time", t => 
   assert.deepEqual(group.portraitTiming, { idle: false, fadeMs: 0 });
 });
 
+test("live portrait is opt-in per skin and survives export", t => {
+  const { state, skins, file } = fixture(t);
+  state.patch({ portraitTiming: { a: { live: true, gaze: false } } });
+  state.patch({ portraitTiming: { a: { fadeMs: 125 } } });
+  const saved = new StateStore(file).attachSkins(skins);
+  assert.deepEqual(saved.portraitTiming.a, { live: true, gaze: false, fadeMs: 125 });
+  assert.equal(saved.portraitTiming.b, undefined);
+  assert.equal(readSkinPackage(skins.exportPackage("a")).settings.overrides.portraitTiming.live, true);
+  assert.throws(() => skins.patchSettings("a", { portraitTiming: { live: 1 } }), { code: "invalid-package-config" });
+});
+
 test("entrance opt-out survives export and other portrait changes", t => {
   const { state, skins, file } = fixture(t);
   state.patch({ portraitTiming: { a: { entrance: false, tail: false } } });

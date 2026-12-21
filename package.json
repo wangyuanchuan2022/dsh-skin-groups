@@ -13,7 +13,7 @@
   ],
   "type": "module",
   "scripts": {
-    "test": "node --test scripts/test-brand-client.mjs scripts/test-brand-calendar.mjs scripts/test-brand-package.mjs scripts/test-store.mjs scripts/test-zip.mjs",
+    "test": "node --test scripts/test-brand-client.mjs scripts/test-brand-calendar.mjs scripts/test-brand-package.mjs scripts/test-store.mjs scripts/test-zip.mjs scripts/test-xi.mjs",
     "benchmark": "node --expose-gc scripts/benchmark.mjs"
   },
   "license": "SEE LICENSE IN LICENSE",

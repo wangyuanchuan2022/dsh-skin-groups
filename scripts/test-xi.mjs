@@ -1,0 +1,112 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { gunzipSync } from "node:zlib";
+import { Temper, Spring, hitZone } from "../lib/xi/motion.js";
+import { unpackHead } from "../lib/xi/render.js";
+
+const fresh = () => new Temper(0, {idle:true,gaze:true});
+const run = (pose,start,end) => {
+  for(let t=start;t<end;t+=16) pose.frame(t);
+  return pose.frame(end);
+};
+
+test("a stationary pointer starts tilted and never yields a non-finite pose", () => {
+  for (const idle of [true,false]) for (const gaze of [true,false]) {
+    const pose=new Temper(0,{idle,gaze});
+    assert.equal(pose.frame(0).roll,-.314);
+    assert.equal(pose.frame(440).roll,-.314);
+    for(let t=440;t<20000;t+=11) {
+      const {weights,...state}=pose.frame(t);
+      assert.ok([...Object.values(weights),...Object.values(state)].every(Number.isFinite));
+      if (t===1980) assert.ok(Math.abs(state.roll)<.15);
+    }
+  }
+});
+
+test("tilt-aware hit regions and unilateral cheek compression", () => {
+  for (const angle of [-.314,0,.14]) {
+    const pose=fresh();
+    pose.roll=angle;
+    for(const [x,y,zone] of [[682,830,"R"],[994,830,"L"],[615,122,"tuft"],[837,480,"hair"]]) {
+      const a=(x-840)*.61,b=(y-1056)*.61;
+      assert.equal(hitZone(910+a*Math.cos(angle)-b*Math.sin(angle),590+b*Math.cos(angle)+a*Math.sin(angle),pose),zone);
+    }
+    assert.equal(hitZone(0,0,pose),undefined);
+    pose.begin("L",0,0,0);
+    const state=run(pose,0,150);
+    assert.equal(state.pokeR,0);
+    assert.equal(state.pokeL,1);
+    assert.ok(state.weights.shutL>.85 && !state.weights.shutR);
+  }
+});
+
+test("downward gentle strokes, reversals, brief defensive memory and cooldown", () => {
+  const pose=fresh();
+  pose.begin("hair",740,185,0);
+  for(let i=1;i<=30;i++) {
+    pose.move(740,185+i*5,i*24);
+    pose.frame(i*24);
+  }
+  const nice=pose.frame(800);
+  assert.ok(nice.weights.smile>.95 && nice.weights.shutR>.9 && nice.x<0);
+  pose.end();
+  pose.begin("hair",740,185,900);
+  pose.move(880,185,950);
+  assert.equal(pose.rough,-Infinity);
+  pose.move(732,185,1000);
+  pose.end();
+  assert.ok(run(pose,1000,1490).weights.frown>.95);
+  pose.aim(.7,.1,2010,"hair");
+  assert.ok(pose.frame(2150).weights.shutR>.5);
+  for(let i=0;i<4;i++) { pose.begin("R",0,0,2300+i*200); pose.end(); }
+  assert.ok(pose.ignoreUntil>5000);
+  assert.equal(pose.begin("hair",0,0,3000),false);
+  const pout=run(pose,3000,3800);
+  assert.ok(pout.puff>.98 && pose.eyeX<0);
+  const recovered=run(pose,3801,pose.ignoreUntil+700);
+  assert.ok(recovered.puff===0 && pose.eyeX>0);
+});
+
+test("tuft and entire fin respond to dragging and settle after release", () => {
+  for(const zone of ["tuft","fin"]) {
+    const pose=fresh();
+    pose.begin(zone,720,200,0);
+    pose.move(805,135,20);
+    const amount=s=>zone==="fin"?s.bend:s.tuftX;
+    assert.ok(amount(run(pose,0,330))>100);
+    pose.end();
+    assert.ok(amount(run(pose,331,530))<0);
+    assert.ok(Math.abs(amount(run(pose,531,2450)))<.1);
+  }
+  const step=n=>{
+    const s=new Spring();s.value=140;
+    for(let i=0;i<n;i++)s.step(0,.5/n,18,.25);
+    return s.value;
+  };
+  assert.ok(Math.abs(step(15)-step(72))<1e-8);
+});
+
+test("five visemes use different gate geometry and return to rest", () => {
+  const bytes=gunzipSync(readFileSync(new URL("../lib/xi/poses.gz",import.meta.url)));
+  const meshes=unpackHead(Uint8Array.from(bytes).buffer);
+  assert.equal(meshes.length,32);
+  const gate=meshes.find(m=>m.id===9), vowels=[..."AIUEO"];
+  for (const m of meshes) {
+    assert.equal(m.vertices.length,m.coords.length);
+    assert.ok(m.coords.every(value=>value>=0 && value<=1));
+    assert.ok(m.triangles.every(v=>v*2<m.vertices.length));
+    if(m.mask!=null)assert.ok(meshes.some(other=>other.id===m.mask && other.id<m.id));
+    for(const [,d] of Object.values(m.deltas)) if(d)assert.equal(m.vertices.length,d.length);
+  }
+  const shapes=new Set();
+  for(const key of vowels){
+    const pose=fresh();
+    assert.equal(pose.say("__proto__",100,0),false);
+    assert.ok(pose.say(key,360,0));
+    assert.ok(run(pose,0,220).weights[key]>.98);
+    assert.ok(run(pose,230,800).weights[key]<.001);
+    shapes.add(gate.deltas[key][1].join(","));
+  }
+  assert.equal(shapes.size,5);
+});

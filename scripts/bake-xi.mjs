@@ -84,7 +84,39 @@ try {
             }
           }
         }
+        // No opaque remnant of the white fin belongs to a moving temple.
+        // The ends of the outer locks taper behind the two foreground tips.
+        for (let v=754;v<929;v++) for (let u=430;u<1178;u++) {
+          const i=pixel(u,v);
+          if ((u<518 || u>1142) && a[i]>134 && a[i]-a[i+1]>-6 && a[i+2]-a[i]<71) a[i+3]=0;
+          if (u>510 && u<608 && v>823+(u-510)*.55 && v>850 && a[i]<88) {
+            a[i+3]*=Math.max(0,Math.min(1,(870+(u-560)*.34-v)/14));
+          }
+          if(u>1045 && u<1104 && v>922-(u-1045)*.48 && a[i]<85) a[i+3]=0;
+        }
         ctx.putImageData(tile,left,top);
+      }
+      if (id===32 || id===33) {
+        // The loose strand used to include the white wedge it overlapped.
+        // Complete the ruffle under the strand and remove that wedge from its tip.
+        ctx.save();
+        ctx.translate(left,top); ctx.scale(tw/w,th/h);
+        if (id===32) {
+          ctx.translate(-416,-170);
+          ctx.globalCompositeOperation="destination-over";
+          const silk=ctx.createLinearGradient(484,360,520,352);
+          silk.addColorStop(0,"#dacde5"); silk.addColorStop(1,"#f7f2f9");
+          ctx.fillStyle=silk; ctx.strokeStyle="#9375a8"; ctx.lineWidth=1.2;
+          const edge=new Path2D("M509 332 Q491 353 487 381 L535 370 L534 325Z");
+          ctx.fill(edge); ctx.stroke(edge);
+        } else {
+          const tile=ctx.getImageData(left,top,tw,th);
+          for(let i=0;i<tile.data.length;i+=4) {
+            tile.data[i+3]*=Math.max(0,Math.min(1,(tile.data[i+2]-tile.data[i]-17)/55));
+          }
+          ctx.putImageData(tile,left,top);
+        }
+        ctx.restore();
       }
       const vertices = Array.from(base,(v,j) => Math.round((j%2 ? 1170-1680*v : 840+1680*v)*16));
       const coords = Array.from(uv,(v,j) => Math.round(16*(j%2 ? top+(v-y)*th/h : left+(v-x)*tw/w)));
@@ -126,5 +158,24 @@ try {
   }, [file("MingyueHead.moc3"),file("MingyueHead.4096/texture_00.png")]);
   mkdirSync("lib/xi", {recursive:true});
   writeFileSync("lib/xi/atlas.webp", Buffer.from(atlas,"base64"));
-  writeFileSync("lib/xi/poses.gz", gzipSync(JSON.stringify(meshes),{level:9}));
+  // Keep adjacent x/y differences small before compression. The table only
+  // stores lengths. Every buffer can be read back as a typed array in place.
+  const buffers=[];
+  function pack(data) {
+    if (!data) return 0;
+    if (data.some(v=>v< -32768 || v>65535)) throw Error("Pose range");
+    const words = new Uint16Array(data.length);
+    for(let i=0;i<data.length;i++) words[i]=data[i]-(data[i-2]||0);
+    buffers.push(Buffer.from(words.buffer));
+    return data.length;
+  }
+  for(const m of meshes){
+    m.vertices=pack(m.vertices); m.coords=pack(m.coords); m.triangles=pack(m.triangles);
+    for (const delta of Object.values(m.deltas)) delta[1]=pack(delta[1]);
+  }
+  const header=Buffer.from(JSON.stringify(meshes));
+  const size=Buffer.alloc(4);
+  size.writeUInt32LE(header.length);
+  const packed=Buffer.concat([size,header,Buffer.alloc(header.length%2),...buffers]);
+  writeFileSync("lib/xi/poses.gz", gzipSync(packed,{level:9}));
 } finally { await browser.close(); }
