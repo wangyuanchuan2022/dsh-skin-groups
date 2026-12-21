@@ -1,12 +1,12 @@
-// Offline packing of the three 10:7 painted layers. Author the silhouettes
+// Offline packing of the two 10:7 painted layers. Author the silhouettes
 // in the same 1724 x 3105 coordinates as the shoulder rig in render.js.
 import { createRequire } from "node:module";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 const { chromium }=createRequire(import.meta.url)("playwright-core");
 const folder=process.argv[2];
-if (!folder) throw Error("Supply a folder with back.png, body.png and locks.png");
-const files=["back","body","locks"];
+if (!folder) throw Error("Supply a folder with back.png and body.png");
+const files=["back","body"];
 const sources=files.map(name=>"data:image/png;base64,"+readFileSync(join(folder,name+".png")).toString("base64"));
 const browser=await chromium.launch({channel:"chrome"});
 try {
@@ -20,7 +20,7 @@ try {
       return image;
     }));
     const canvas=document.createElement("canvas");
-    canvas.width=600; canvas.height=1284;
+    canvas.width=600; canvas.height=856;
     const c=canvas.getContext("2d");
     c.imageSmoothingQuality="high";
     for (const [i,image] of images.entries()) {
@@ -43,7 +43,6 @@ try {
       }
       if (i===0) fade(0,330,0,685,[[0,0],[.23,1],[.92,1],[1,0]]);
       if (i===1) fade(0,728,0,749,[[0,1],[1,0]]);
-      if (i===2) fade(0,340,0,380,[[0,0],[1,1]]);
       if (i===1) fade(600,0,1200,0,[[0,0],[.06,1],[.935,1],[.993,0]]);
       if (i===0) {
         // Only the outer highlights meet the original silhouette. Feather

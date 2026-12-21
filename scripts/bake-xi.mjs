@@ -5,8 +5,8 @@ import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 const { chromium } = createRequire(import.meta.url)("playwright-core");
-const [dir, core] = process.argv.slice(2);
-if (!core) throw Error("Usage: node scripts/bake-xi.mjs <model_MingyueHead> <core.min.js>");
+const [dir, core, frontFile] = process.argv.slice(2);
+if (!frontFile) throw Error("Usage: node scripts/bake-xi.mjs <model_MingyueHead> <core.min.js> <front.png>");
 const file = name => readFileSync(join(dir, name)).toString("base64");
 const browser = await chromium.launch({ channel: "chrome" });
 try {
@@ -15,7 +15,7 @@ try {
   await page.waitForFunction(() => {
     try { return !!window.Live2DCubismCore.Version.csmGetVersion(); } catch { return false; }
   });
-  const { atlas, meshes } = await page.evaluate(async ([data, image]) => {
+  const { atlas, meshes } = await page.evaluate(async ([data, image, hairImage]) => {
     const Core = window.Live2DCubismCore;
     const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0)).buffer;
     if (!Core.Moc.prototype.hasMocConsistency(bytes)) throw Error("Invalid MOC3");
@@ -35,7 +35,12 @@ try {
     sample({});
     const src = new Image();
     src.src = "data:image/png;base64," + image;
-    await src.decode();
+    const front=new Image();
+    front.src="data:image/png;base64,"+hairImage;
+    await Promise.all([src.decode(),front.decode()]);
+    if(front.width!==front.height) throw Error("Expected square front hair");
+    const frontSize=840;
+    let frontX,frontY;
     // Crop UV islands independently so mip levels never contain adjacent eyelid ink.
     const size = 2048, canvas = document.createElement("canvas");
     canvas.width = canvas.height = size;
@@ -43,7 +48,7 @@ try {
     let left = 6, top = 6, row = 0;
     const meshes = [];
     for (const id of [...D.ids.keys()].sort((a,b) => D.renderOrders[a]-D.renderOrders[b])) {
-      // The two chest curls and the collar already exist in the original body.
+      // The original curls and neckline have separate replacement artwork.
       if ([1,4,5].includes(id)) continue;
       const base = D.vertexPositions[id].slice();
       const uv = D.vertexUvs[id].map((x,i) => (i%2 ? 1-x : x)*4096);
@@ -53,11 +58,14 @@ try {
       };
       const [x,r] = bounds(0), [y,b] = bounds(1);
       const w = r-x, h = id === 0 ? 1160 : b-y;
-      const scale = id === 0 ? .51 : id === 31 ? 1 : .83;
-      const tw = Math.ceil(w*scale), th = Math.ceil(h*scale);
+      const scale = id === 0 ? .51 : .83;
+      const tw = id===31 ? frontSize : Math.ceil(w*scale), th = id===31 ? frontSize : Math.ceil(h*scale);
       if (left+tw+6 > size) { left = 6; top += row+12; row = 0; }
       if (top+th+6 > size) throw Error("Atlas overflow " + id + " " + top);
-      ctx.drawImage(src, x,y,w,h, left,top,tw,th);
+      if(id===31) {
+        frontX=left; frontY=top;
+        ctx.drawImage(front,left,top,tw,th);
+      } else ctx.drawImage(src, x,y,w,h, left,top,tw,th);
       if (id === 2 || id === 3) {
         // These flat root tabs were drawn for the static cutout. They travel
         // across the side hair under yaw. Trim them in rest space before mipmapping.
@@ -67,44 +75,6 @@ try {
           const distance=id===2 ? 421+.34*Math.max(0,v-786)-u :
             u-1188+.15*(v-764)-.32*Math.max(0,710-v);
           tile.data[4*(j*tw+i)+3]*=Math.min(1,Math.max(0,distance/13));
-        }
-        ctx.putImageData(tile,left,top);
-      }
-      if (id === 31) {
-        // Follow each lock's tangent across the old painted eyebrows. Blend
-        // both sides in premultiplied colour, including its tapered alpha edge.
-        const tile = ctx.getImageData(left,top,w,h), a = tile.data, old = a.slice();
-        const pixel = (u,v) => 4*((v-239)*w+u-313);
-        for (const [start,end,slope] of [[585,665,-.24],[681,763,.2],[884,926,.01],[956,1100,.66]]) {
-          for (let u=start;u<end;u++) {
-            const center = Math.round(u<800 ? 611+.0033*(u-720)**2 : 610+.0036*(u-948)**2);
-            const lo = center-10, hi = center+17;
-            for (let v=lo;v<hi;v++) {
-              const t = (v-lo)/(hi-lo), k = pixel(u,v);
-              const mix = Math.min(1,(v-lo)/5,(hi-v)/6,(u-start)/5,(end-u)/5);
-              let alpha = 0, rgb = [0,0,0];
-              for (const [j,weight] of [[lo,1-t],[hi,t]]) {
-                const q = u+slope*(j-v), b = Math.floor(q);
-                for (const n of [b,b+1]) {
-                  const l = pixel(n,j), f = weight*(1-Math.abs(q-n))*old[l+3];
-                  alpha += f;
-                  for (let c=0;c<3;c++) rgb[c] += f*old[l+c];
-                }
-              }
-              for (let c=0;c<3;c++) a[k+c] += mix*(rgb[c]/Math.max(1,alpha)-a[k+c]);
-              a[k+3] += mix*(alpha-a[k+3]);
-            }
-          }
-        }
-        // No opaque remnant of the white fin belongs to a moving temple.
-        // The ends of the outer locks taper behind the two foreground tips.
-        for (let v=754;v<929;v++) for (let u=430;u<1178;u++) {
-          const i=pixel(u,v);
-          if ((u<518 || u>1142) && a[i]>134 && a[i]-a[i+1]>-6 && a[i+2]-a[i]<71) a[i+3]=0;
-          if (u>510 && u<608 && v>823+(u-510)*.55 && v>850 && a[i]<88) {
-            a[i+3]*=Math.max(0,Math.min(1,(870+(u-560)*.34-v)/14));
-          }
-          if(u>1045 && u<1104 && v>922-(u-1045)*.48 && a[i]<85) a[i+3]=0;
         }
         ctx.putImageData(tile,left,top);
       }
@@ -165,9 +135,60 @@ try {
     key("open",{MouthOpenY:.7});
     key("frown",{MouthForm:-1});
     key("smile",{MouthForm:1, CurlSmile:1});
+    // Retarget the original crown motion onto one unbroken grid from part
+    // to curl tips. Project source poses through the same head calibration
+    // as the band. The lower rows inherit motion from the temple above.
+    const hair=meshes.find(m=>m.id===31);
+    const smooth=t=>{ t=Math.min(1,Math.max(0,t));return t*t*(3-2*t); };
+    function project(i,delta) {
+      const u=(hair.vertices[i]+(delta?.[i]||0))/16;
+      const v=(hair.vertices[i+1]+(delta?.[i+1]||0))/16;
+      const edge=smooth((Math.abs(u-840)-140)/130);
+      const w=1-smooth((v-432-edge*215)/(309-edge*85));
+      const c=Math.cos(.143*w), s=Math.sin(.143*w);
+      const x=.61*(u-840)+2, y=.61*(v-1056)+200;
+      return [908+x*c-y*s+15*w,390+x*s+y*c+5*w];
+    }
+    const samples=[];
+    for(let i=0;i<hair.vertices.length;i+=2) samples.push(project(i));
+    const keys=Object.entries(hair.deltas).map(([name,[,delta]])=>{
+      const offsets=samples.map(([x,y],i)=>{
+        const [a,b]=project(2*i,delta);
+        return [a-x,b-y];
+      });
+      return {name,offsets,values:[]};
+    });
+    const vertices=[],coords=[],triangles=[];
+    const cols=35,rows=40,step=cols+1;
+    for(let row=0;row<=rows;row++) for(let col=0;col<=cols;col++){
+      const u=col/cols,v=row/rows;
+      const x=560+700*u, y=65+700*v;
+      const follow=smooth((y-330)/180);
+      const a=x+(705+375*smooth((x-815)/175)-x)*follow;
+      const b=y+(398-y)*follow;
+      // Smooth interpolation also covers the small margin outside the mesh.
+      const near=[];
+      let sum=0;
+      for(let i=0;i<samples.length;i++){
+        const [px,py]=samples[i], distance=(px-a)**2+(py-b)**2;
+        if (distance>4900) continue;
+        const weight=Math.exp(-distance/490);
+        near.push([i,weight]); sum+=weight;
+      }
+      for(const {offsets,values} of keys) {
+        let dx=0,dy=0;
+        for(const [i,w] of near) { dx+=offsets[i][0]*w; dy+=offsets[i][1]*w; }
+        values.push(Math.round(16*dx/(sum||1)),Math.round(16*dy/(sum||1)));
+      }
+      const i=row*step+col;
+      vertices.push(Math.round(16*x),Math.round(16*y));
+      coords.push(Math.round(16*(frontX+u*frontSize)),Math.round(16*(frontY+v*frontSize)));
+      if(row && col) triangles.push(i-step-1,i-step,i-1,i-1,i-step,i);
+    }
+    Object.assign(hair,{vertices,coords,triangles,deltas:Object.fromEntries(keys.map(k=>[k.name,[0,k.values]]))});
     for (const m of meshes) delete m.base;
     return { atlas: canvas.toDataURL("image/webp",.985).split(",")[1], meshes };
-  }, [file("MingyueHead.moc3"),file("MingyueHead.4096/texture_00.png")]);
+  }, [file("MingyueHead.moc3"),file("MingyueHead.4096/texture_00.png"),readFileSync(frontFile,"base64")]);
   mkdirSync("lib/xi", {recursive:true});
   writeFileSync("lib/xi/atlas.webp", Buffer.from(atlas,"base64"));
   // Keep adjacent x/y differences small before compression. The table only
