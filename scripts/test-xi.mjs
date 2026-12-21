@@ -178,3 +178,56 @@ test("repeated host samples cannot freeze a vowel or reset its attack", () => {
     assert.equal(pose.frame(6000).weights.I,0);
   }
 });
+
+test("tapping the same or opposite cheek never resets a closing eyelid",()=>{
+  for (const next of ["L","R"]) {
+    const pose=fresh();
+    pose.begin("L",0,0,3200); pose.end();
+    const old=run(pose,3200,3430);
+    pose.begin(next,0,0,3430); pose.end();
+    const now=pose.frame(3430);
+    assert.equal(old.pokeL,now.pokeL);
+    assert.equal(old.weights.shutL,now.weights.shutL);
+    const mid=run(pose,3431,3560);
+    assert.ok(mid["poke"+next]>.99);
+    if (next==="L") assert.equal(mid.weights.shutR,0,"no immediate idle blink");
+    else assert.ok(mid.pokeL>0 && mid.pokeL<1);
+    assert.equal(run(pose,3570,4020).pokeL,0);
+  }
+});
+
+test("another rough stroke or approach continues the current expression",()=>{
+  const p=fresh();
+  p.begin("hair",745,180,2000);
+  p.move(835,180,2040); p.move(745,180,2080);
+  run(p,2080,2230);
+  const old=p.protest(2230);
+  p.move(825,180,2230);
+  assert.equal(p.protest(2230),old);
+  p.end();
+  p.aim(0,0,2490,"hair");
+  p.aim(0,0,2580,"L");
+  const guard=p.guard(2610);
+  p.aim(0,0,2610,"hair");
+  assert.equal(p.guard(2610),guard);
+  assert.ok(guard>.9);
+});
+
+test("both loose tips follow head motion with different lag and settle",()=>{
+  const p=new Temper(0,{gaze:true,idle:false});
+  let peak=0, difference=0, last=0;
+  // The gaze starts returning after 2950 ms of stillness. Check both
+  // rests, on either side of the second movement.
+  for(let i=0;i<=468;i++){
+    const t=i*1000/60;
+    if (i===112) p.aim(-1,0,t);
+    const {curlLeft:l,curlRight:r}=p.frame(t);
+    peak=Math.max(peak,Math.abs(l));
+    difference=Math.max(difference,Math.abs(l-r));
+    assert.ok(Math.abs(l-last)<.15);
+    if(i===252 || i===468) assert.ok(Math.max(Math.abs(l),Math.abs(r))<.001);
+    last=l;
+  }
+  assert.ok(peak>.25 && difference>.025);
+  assert.ok(Math.abs(last)<.001);
+});
