@@ -57,7 +57,7 @@ footer{font-size:11px;color:#849ab7}a{color:inherit}
 <button data-cue="praise">被夸</button><button data-cue="bright upright">张嘴笑</button>
 </div>
 <small>触摸反馈预览</small>
-<p id="feedback" aria-live="polite">试试摸头或拖尾鳍。这里仅在本地演示，不会发送给模型。</p>
+<p id="feedback" aria-live="polite">试试戳同一侧两次，再换边。也可以揉乱头发，再慢慢向下抚摸。仅在本地演示。</p>
 <small>元音口型</small><div class="buttons" id="vowels">${[..."AIUEO"].map(x=>"<button>"+x+"</button>").join("")}</div>
 <p id="status" role="status">正在载入本地头模…</p>
 <footer>原型 上善无形 · 二创 ZipZipPipe<br>鲸鱼女仆皮肤 Rafistev · <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a><br>头部重绘、分层与互动改编 · 非官方同人</footer></aside>
@@ -67,12 +67,14 @@ ${code}
 ${modules}
 const $=s=>document.getElementById(s), pair=$("pair"), base=$("base"), image=$("expression"), status=$("status");
 const names=${JSON.stringify(touchLabels)};
-let timer,counts={};
-const controller={layoutImage(){},canTouchPortrait:e=>!!e.target.closest("main"),recordTouch(kind){
+let timer,counts={},recent=[];
+const controller={layoutImage(){},canTouchPortrait:e=>!!e.target.closest("main"),recordTouch(kind,_session,reaction){
  counts[kind]=(counts[kind]||0)+1;
- $("feedback").textContent="本轮 · "+Object.entries(counts).map(([k,n])=>names[k]+"×"+n).join("、");
+ if(reaction && recent.at(-1)!==reaction) recent=[...recent.slice(-2),reaction];
+ const gestures=Object.entries(counts).map(([k,n])=>names[k]+"×"+n).join("、");
+ $("feedback").textContent="本轮 · "+gestures+(recent.length?"　汐："+recent.map(k=>reactionLabels[k]).join(" → "):"");
  clearTimeout(timer);
- timer=setTimeout(()=>{counts={};$("feedback").textContent=$("feedback").textContent.replace("本轮","上一轮");},3000);
+ timer=setTimeout(()=>{counts={};recent=[];$("feedback").textContent=$("feedback").textContent.replace("本轮","上一轮");},3000);
 }};
 const life={pair,image,idle:true,gaze:true};pair.portraitBase=base;
 if(location.hash==="#boot") {

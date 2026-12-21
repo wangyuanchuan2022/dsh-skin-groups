@@ -118,6 +118,9 @@ async function checkXi(settings, editor, btn) {
   assert.equal((await (await delivered).json()).delivered, true);
   assert.equal(reports.length, 1);
   assert.deepEqual(reports[0].actions, {cheekLeft:1,cheekRight:1,tuftLeft:1,stroke:1,finLeft:1});
+  assert.equal(reports[0].reactions.length,3);
+  assert.ok(["relieved","nestle"].includes(reports[0].reactions[1]));
+  assert.ok(["fin","tug"].includes(reports[0].reactions[2]));
   assert.equal(requests.length, 2, "touches must not wake the model");
   const actions=[];
   await page.exposeFunction("rememberCue",value=>actions.push(value));
@@ -130,6 +133,7 @@ async function checkXi(settings, editor, btn) {
   assert.equal(actions.filter(a=>a==="answer").length,1);
   const content = requests[2].messages.at(-1).content;
   assert.ok(content.some(item => item.text?.includes("戳左脸×1、戳右脸×1、向左拉呆毛×1、顺毛轻抚×1、向左拉尾鳍×1")));
+  assert.ok(content.some(item=>item.text?.includes("汐最近的反应") && /→(眯眼靠近|从戒备到放松)→/.test(item.text)));
   await btn("账号菜单").click();
   await page.getByRole("menuitem",{name:"设置"}).click();
   await page.getByText("皮肤组",{exact:true}).first().click();
