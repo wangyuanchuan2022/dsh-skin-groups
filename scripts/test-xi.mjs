@@ -222,6 +222,26 @@ test("interrupted faces start at the displayed shape and return to the current s
   assert.equal(mouthShape(rest.weights).height,13);
 });
 
+test("portrait eyes lead the mouth and brief cues preserve distinctive expression details",()=>{
+  const p=new Temper(0,{idle:true,gaze:true});
+  run(p,0,2000);
+  p.setPortrait("shock",2000);
+  const half=run(p,2000,2170).weights;
+  assert.ok((1-half.iris)/.5>half.height/49);
+  p.setPortrait("greedy",2170);
+  const star=run(p,2170,2600).weights;
+  assert.equal(star.star,1);
+  assert.notEqual(p.frame(2660).weights.sparkle,star.sparkle);
+  p.setPortrait("buffering",2660);
+  const stare=run(p,2660,3100).weights;
+  assert.equal(stare.daze,1);
+  assert.equal(stare.star,0);
+  p.perform({expression:"flustered",durationMs:1200},3100);
+  const aside=run(p,3100,3700).weights;
+  assert.ok(aside.glance<-.8 && aside.blush>1 && aside.slant>0);
+  assert.equal(run(p,3700,4550).weights.daze,1);
+});
+
 test("another rough stroke or approach continues the current expression",()=>{
   const p=fresh();
   p.begin("hair",745,180,2000);

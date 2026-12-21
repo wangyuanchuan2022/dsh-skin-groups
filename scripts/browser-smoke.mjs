@@ -123,17 +123,32 @@ async function checkXi(settings, editor, btn) {
   assert.equal(reports.length,1,"disabled touch reporting");
   const slider=page.getByRole("slider",{name:"立绘档位"}).first();
   const head=await live.elementHandle();
-  await slider.press("Home");
+  async function selectFrame(key,index) {
+    await slider.press(key);
+    assert.equal(await slider.inputValue(),String(index));
+    await page.waitForFunction(({el,index})=>{
+      const image=el.parentNode?.parentNode?.portraitBase?.portraitExpression;
+      return image?.isConnected && image.complete && image.style.mask &&
+        new URL(image.src).searchParams.get("index")===String(index);
+    },{el:head,index},{timeout:8000}).catch(async error=>{
+      console.error("Expected",index,await head.evaluate(el=>({
+        attached:el.isConnected,
+        frames:[...document.querySelectorAll("img[data-expression]")].map(img=>[new URL(img.src).searchParams.get("index"),img.complete,!!img.style.mask]),
+        canvases:document.querySelectorAll(".dshsg-xi canvas").length,
+        selected:document.querySelector(".dshsg-slider__range")?.value
+      })));
+      throw error;
+    });
+  }
+  await selectFrame("Home",0);
   for(let i=1;i<15;i++) {
     const old=await head.evaluateHandle(el=>el.parentNode.parentNode.portraitBase.portraitExpression);
-    await slider.press("ArrowRight");
-    await page.waitForFunction(prev=>!prev.isConnected,old,{timeout:4500});
+    await selectFrame("ArrowRight",i);
+    assert.ok(await old.evaluate(el=>!el.isConnected));
     await old.dispose();
-    assert.equal(await slider.inputValue(),String(i));
     assert.ok(await head.evaluate(el=>el.isConnected),"keep the WebGL head through expression "+i);
   }
-  await slider.press("Home");
-  await page.waitForTimeout(500);
+  await selectFrame("Home",0);
   assert.equal(await page.locator(".dshsg-xi canvas").count(),1);
   assert.ok(await head.evaluate(el=>el.isConnected));
   console.log("Xi tool, WebGL, inbox round trip and opt-out passed");
@@ -226,6 +241,9 @@ try {
     await page.getByText("默认工作区", { exact: true }).last().click();
   }
   await editor.waitFor();
+  // Creating the initial session changes the route and closes any open
+  // settings dialog. Wait for its sidebar entry as well as the composer.
+  await page.getByText("新会话",{exact:true}).nth(1).waitFor();
   await btn("账号菜单").click();
   await page.getByRole("menuitem", { name: "设置" }).click();
   await page.getByText("皮肤组", { exact: true }).first().click();
