@@ -47,6 +47,17 @@ try {
       return pixels.filter((_,i)=>i%4===3).reduce((a,b)=>a+b,0)/200;
     }
     const tabs=[tabAlpha(2,465,741),tabAlpha(3,1154,775)];
+    // A front lock can hide missing fabric in the composite. Sample the
+    // underpainting on its own, then check both loose ends and the gap.
+    surface.clearRect(0,0,600,420);
+    for (const y of [4,432]) surface.drawImage(model.layers,0,y,600,420,0,0,600,420);
+    const bare=surface.getImageData(106,130,360,265).data;
+    const gaps=bare.filter((a,i)=>i%4===3 && a<250).length;
+    surface.clearRect(0,0,600,420);
+    surface.drawImage(model.layers,0,860,600,420,0,0,600,420);
+    const ink=(x,y,w,h)=>surface.getImageData(x-600,y-330,w,h).data.filter((a,i)=>i%4===3 && a>128).length;
+    const tips=[ink(755,660,105,70),ink(987,660,130,70)];
+    const stray=ink(865,580,100,150);
     const draw=createRenderer(canvas,image,model);
     model.close();
     const gl=canvas.getContext("webgl2");
@@ -97,7 +108,7 @@ try {
         render(state,[roll,yaw,pitch,key]);
       }
     }
-    return {frames,holes,first,tabs,error:gl.getError(),url:sheet.toDataURL()};
+    return {frames,holes,first,tabs,gaps,tips,stray,error:gl.getError(),url:sheet.toDataURL()};
   });
   const {url,...stats}=report;
   if(out)writeFileSync(join(out,"poses.png"),Buffer.from(url.split(",")[1],"base64"));
@@ -106,4 +117,7 @@ try {
   assert.equal(stats.error,0);
   assert.equal(stats.holes,0);
   assert.deepEqual(stats.tabs,[0,0]);
+  assert.equal(stats.gaps,0);
+  assert.ok(stats.tips.every(n=>n>500));
+  assert.equal(stats.stray,0);
 } finally { await browser.close(); }

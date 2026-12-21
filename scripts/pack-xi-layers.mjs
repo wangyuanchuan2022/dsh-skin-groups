@@ -20,13 +20,12 @@ try {
       return image;
     }));
     const canvas=document.createElement("canvas");
-    canvas.width=900; canvas.height=1920;
+    canvas.width=600; canvas.height=1284;
     const c=canvas.getContext("2d");
     c.imageSmoothingQuality="high";
     for (const [i,image] of images.entries()) {
       c.save();
-      c.translate(0,640*i+5);
-      c.scale(1.5,1.5);
+      c.translate(0,428*i+4);
       c.translate(-600,-330);
       c.beginPath(); c.rect(600,330,600,420); c.clip();
       if (i===0) {
