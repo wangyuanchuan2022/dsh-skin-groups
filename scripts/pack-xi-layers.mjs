@@ -30,7 +30,7 @@ try {
       c.beginPath(); c.rect(600,330,600,420); c.clip();
       if (i===0) {
         c.clip(new Path2D("M600 620 C650 523 682 411 718 330 H1052 Q1114 451 1145 515 L1189 592 Q1156 554 1127 509 Q1155 570 1200 628 L1200 700 H600Z"));
-      } else if (i===1) {
+      } else {
         // Leave 1-2 pixels of shadow around the clothing contour.
         c.clip(new Path2D("M628 685 L632 653 L644 593 L664 592 Q680 546 715 558 L768 585 L802 620 L831 627 L846 611 L843 587 L858 581 Q849 477 839 454 L979 426 Q957 536 955 585 L970 589 L968 623 L974 633 L1044 630 L1082 610 L1102 599 L1136 604 L1165 632 L1187 750 H614Z"));
       }
@@ -41,10 +41,8 @@ try {
         for (const [pos,opacity] of stops) gradient.addColorStop(pos,"rgba(255,255,255,"+opacity+")");
         c.fillStyle=gradient; c.fillRect(600,330,600,420);
       }
-      if (i===0) fade(0,330,0,685,[[0,0],[.23,1],[.92,1],[1,0]]);
-      if (i===1) fade(0,728,0,749,[[0,1],[1,0]]);
-      if (i===1) fade(600,0,1200,0,[[0,0],[.06,1],[.935,1],[.993,0]]);
       if (i===0) {
+        fade(0,330,0,685,[[0,0],[.23,1],[.92,1],[1,0]]);
         // Only the outer highlights meet the original silhouette. Feather
         // along those strands without thinning the fill below the chin.
         c.save();
@@ -55,6 +53,9 @@ try {
         c.beginPath(); c.rect(1126,485,74,265); c.clip();
         fade(1126,491,1170,495,[[0,1],[1,0]]);
         c.restore();
+      } else {
+        fade(0,728,0,749,[[0,1],[1,0]]);
+        fade(600,0,1200,0,[[0,0],[.06,1],[.935,1],[.993,0]]);
       }
       c.restore();
     }

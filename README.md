@@ -37,7 +37,7 @@
 
 在设置里点「偏头」，汐会从当前姿势侧过头、眨眼再回正。动作中也能试 A、I、U、E、O 五个口型。顺着头发抚摸时可以观察眉毛抬高、眼睛闭合和嘴角变化，连续戳脸则会压眉、鼓腮和嘟嘴。
 
-两束肩前长发从鬓角延伸到发梢。转头时两侧发梢先后回摆，露出下方的肩带和荷叶边。连续戳左右脸颊时，两侧眼睑分别响应。开启互动时才会读取本地分层图集。
+刘海、鬓发和两侧长发共用一张前发贴图和一张连续网格。起始偏头时，画面左侧的长发搭在肩上。头回正时，发梢稍晚滑离肩膀，向两侧垂落。连续戳左右脸颊时，两侧眼睑分别响应。开启互动时才会读取本地分层图集。
 
 宿主可以按语音时间点发送本地事件，持续时间限制为 60–2500 毫秒。连续输入会从当前开口程度过渡到下一个元音，重复同一个元音可以延长发音，停止输入后收口。插件不录音、不做语音识别。
 
@@ -47,9 +47,9 @@ window.dispatchEvent(new CustomEvent("dshsg:viseme", {
 }));
 ```
 
-开发者安装 Chrome 和 `playwright-core` 后，可用 `node scripts/check-xi.mjs <输出目录>` 检查肩颈覆盖、隐藏前发后的底图和两侧发梢，用 `node scripts/preview-xi.mjs <输出目录>` 生成离线互动页。两个脚本都需要仓库中的示例皮肤。只有要重新烘焙头模时才需要自备合法的 Web Core 和校准过的常规版 MingyueHead 模型。运行 `node scripts/bake-xi.mjs <模型目录> <core.min.js>` 后再次运行浏览器检查。分层和遮挡设计参考 [LangCore 的拆件说明](https://github.com/Misakago/langcore-live2d-studio/tree/main/scripts/nb3-batch-split)。
+开发者安装 Chrome 和 `playwright-core` 后，可用 `node scripts/check-xi.mjs <输出目录>` 检查肩颈覆盖、隐藏前发后的底图、前发连通性和回正轨迹，用 `node scripts/preview-xi.mjs <输出目录>` 生成离线互动页。两个脚本都需要仓库中的示例皮肤。只有要重新烘焙头模时才需要自备合法的 Web Core 和校准过的常规版 MingyueHead 模型。运行 `node scripts/bake-xi.mjs <模型目录> <core.min.js> <front.png>` 后再次运行浏览器检查。`front.png` 是包含刘海、鬓发和两侧长发的正方形透明原稿，覆盖原画坐标 (560, 65) 到 (1260, 765)。分层和遮挡设计参考 [LangCore 的拆件说明](https://github.com/Misakago/langcore-live2d-studio/tree/main/scripts/nb3-batch-split)。
 
-插件已经包含 `lib/xi/shoulders.webp`。要重新打包肩颈图集，在仓库根目录运行 `node scripts/pack-xi-layers.mjs <分层素材目录>`。目录中需要后发 `back.png`、颈肩服装 `body.png` 和透明卷发 `locks.png`。三张图共用 10∶7 画幅，对齐原画左上角 (600, 330) 到右下角 (1200, 750)。高分辨率素材单独交付。
+插件已经包含 `lib/xi/shoulders.webp`。要重新打包肩颈图集，在仓库根目录运行 `node scripts/pack-xi-layers.mjs <分层素材目录>`。目录中需要后发 `back.png` 和颈肩服装 `body.png`。两张图共用 10∶7 画幅，对齐原画左上角 (600, 330) 到右下角 (1200, 750)。高分辨率素材单独交付。
 
 ## 安装
 

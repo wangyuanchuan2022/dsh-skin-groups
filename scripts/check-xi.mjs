@@ -77,7 +77,16 @@ try {
     const neutral=new Temper(0,{gaze:false,idle:false}).frame(0);
     let minConnected=1, lowest=0;
     function probe(roll,yaw,pitch) {
-      return measure({...neutral,roll,drapeRoll:roll,yaw,pitch,weights:{["turn"+yaw+","+pitch]:1}});
+      const state={...neutral,roll,drapeRoll:roll,yaw,pitch,weights:{["turn"+yaw+","+pitch]:1}};
+      // The viewport flips y. A correctly oriented triangle therefore
+      // winds clockwise. Draw only reversed triangles to catch folds.
+      context.enable(context.CULL_FACE);
+      context.cullFace(context.BACK);
+      paint(state);
+      context.readPixels(400,0,width,height,context.RGBA,context.UNSIGNED_BYTE,rgba);
+      context.disable(context.CULL_FACE);
+      for(let i=3;i<rgba.length;i+=4) if (rgba[i]>=110) throw Error("Fold in visible hair mesh");
+      return measure(state);
     }
     function measure(state) {
       const {roll}=state;
@@ -89,7 +98,7 @@ try {
       seen.fill(0);
       let count=0;
       function visit(i) {
-        if (!seen[i] && rgba[i*4+3]>=110) { seen[i]=1; queue[count++]=i; }
+        if (i>=0 && i<seen.length && !seen[i] && rgba[i*4+3]>=110) { seen[i]=1; queue[count++]=i; }
       }
       const center=Math.round(510+370*Math.sin(roll));
       const row=width*Math.round(canvas.height-101-590+370*Math.cos(roll));
@@ -129,15 +138,16 @@ try {
     // Follow real, unmodified motion states as the hair slips off the
     // shoulder. A static pose test would miss a snap between two good keys.
     const returnPose=new Temper(0,{idle:false,gaze:false});
-    let previous=tilt.centers[0], maxStep=0, release;
+    let previous=tilt.centers[0], maxStep=0;
     for(let i=0;i<=120;i++) {
       const state=returnPose.frame(i*1000/60);
       if (i<27) continue;
       const x=measure(state).centers[0];
       maxStep=Math.max(maxStep,Math.abs(x-previous));
       previous=x;
-      if (i===120) release=x;
+
     }
+    const release=previous;
     const draw=createRenderer(canvas,image,model);
     model.close();
     const gl=canvas.getContext("webgl2");
