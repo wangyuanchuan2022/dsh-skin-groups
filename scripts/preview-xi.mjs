@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { readSkinPackage } from "../lib/store.js";
 import { touchLabels } from "../lib/headpat-reports.js";
+import entrance from "../lib/entrance.cjs";
 
 const to = process.argv[2];
 if (!to) throw Error("Provide a preview output folder");
@@ -15,7 +16,7 @@ const url = name => "data:image/png;base64,"+pkg.files.get(name).toString("base6
 const modules = ["motion","render","live"].map(name => read("lib/xi/"+name+".js")
   .replace(/^import .*$/gm,"").replace(/^export /gm,"")
   .replace("new URL(file,import.meta.url)", "resources[file]")).join("\n");
-const resources = Object.fromEntries(["atlas.webp","shoulders.webp","poses.gz"].map(name=>[name,"data:"+
+const resources = Object.fromEntries(["atlas.webp","shoulders.webp","lips.webp","poses.gz"].map(name=>[name,"data:"+
   (name.endsWith("webp")?"image/webp":"application/gzip")+";base64,"+readFileSync("lib/xi/"+name).toString("base64")]));
 writeFileSync(join(to,"index.html"),`<!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>汐 · 鲸鱼女仆</title>
@@ -39,10 +40,10 @@ footer{font-size:11px;color:#849ab7}a{color:inherit}
 @media(min-width:741px){aside{max-height:100dvh;overflow:auto;padding:24px}}
 @media(max-width:740px){body{display:block}main{height:59dvh}main.full #pair{width:min(100%,30dvh)}#pair{width:min(156%,91dvh)}aside{padding:15px 22px}h1{font-size:22px;display:inline;margin-left:10px}.buttons,p{margin:6px 0 12px}}
 </style>
-<main><div id="pair"><img id="base" alt="" draggable="false" src="${url(pkg.manifest.characterBase)}"><img id="expression" alt="" draggable="false" src="${url("cha_normal.png")}"></div></main>
+<main><div id="pair" style="visibility:hidden"><img id="base" alt="" draggable="false" src="${url(pkg.manifest.characterBase)}"><img id="expression" alt="" draggable="false" src="${url("cha_normal.png")}"></div></main>
 <aside><small>XI　/　溟月</small><h1>有脾气的汐</h1>
 <p>按住头发慢慢向下摸，或快速来回揉。试试轻戳一侧脸颊，再拉住呆毛松手。</p>
-<div class="buttons"><button id="zoom" aria-pressed="true">近景</button><button id="full" aria-pressed="false">全身</button><button id="again">偏头</button></div>
+<div class="buttons"><button id="zoom" aria-pressed="true">近景</button><button id="full" aria-pressed="false">全身</button><button id="again">偏头</button><button id="boot">开场</button></div>
 <label for="scene"><small>原画表情</small></label>
 <select id="scene">${pkg.manifest.characters.map((file,i)=>'<option value="'+file.slice(4,-4)+'">'+
   ["常态","闭眼笑","自信","坏笑","星星眼","害羞","慌张","嘟嘴","困惑","震惊","发呆","困倦","嫌弃","惊讶","调侃"][i]+'</option>').join("")}</select>
@@ -71,13 +72,24 @@ const controller={layoutImage(){},canTouchPortrait:e=>!!e.target.closest("main")
  timer=setTimeout(()=>{counts={};$("feedback").textContent=$("feedback").textContent.replace("本轮","上一轮");},3000);
 }};
 const life={pair,image,idle:true,gaze:true};pair.portraitBase=base;
+if(location.hash==="#boot") {
+ (${entrance.installEntrance})(true,${JSON.stringify(entrance.uprightLines)},true);
+ const opening=window.__dshsgEntrance;
+ const color=opening?.attach(base,image,()=>{
+  controller.entrance?.release?.();
+  controller.entrance=null;
+ },null,"cha_normal.png");
+ if(color){controller.entrance={color};color.dataset.xi="pending";}
+}
 await Promise.all([base.decode(),image.decode()]);
 async function start(){
  const session=new AbortController();
  controller.tail=animateTail(controller,base,true);
  const fail=error=>{session.abort();status.textContent="已恢复原画 · "+error.message;console.error(error)};
  try{await mount(controller,life,session.signal,fail);status.textContent="本地互动已就绪"}catch(error){if(error.name!=="AbortError")fail(error)}
+ finally{pair.style.visibility="";if(!life.tilt)window.__dshsgEntrance?.stop();}
 }
+$("boot").onclick=()=>{location.hash="boot";location.reload()};
 $("again").onclick=()=>life.tilt?.();
 $("scene").onchange=e=>life.change?.(image,e.target.value);
 $("acting").onclick=e=>{

@@ -21,7 +21,7 @@ try {
       body:'<canvas width="1724"></canvas><img src="/original.png">'});
     if (path==="/original.png") return route.fulfill({body:pkg.files.get(pkg.manifest.characterBase),contentType:"image/png"});
     if (pkg.manifest.characters.includes(path.slice(1))) return route.fulfill({body:pkg.files.get(path.slice(1)),contentType:"image/png"});
-    if (["/render.js","/motion.js","/poses.gz","/atlas.webp","/shoulders.webp"].includes(path)) return route.fulfill({path:"lib/xi"+path});
+    if (["/render.js","/motion.js","/poses.gz","/atlas.webp","/shoulders.webp","/lips.webp"].includes(path)) return route.fulfill({path:"lib/xi"+path});
     return route.abort();
   });
   await page.goto("http://localhost/");
@@ -192,10 +192,12 @@ try {
     // Track both tips as they settle beside the straps. Static poses
     // alone would miss a snap between two good keys.
     const returnPose=new Temper(0,{idle:false,gaze:false});
-    let previous=tilt.centers, maxStep=0;
-    for(let i=0;i<=120;i++) {
+    const opening=measure(returnPose.frame(0));
+    if (opening.centers.some((x,i)=>x!==front.centers[i])) throw Error("Opening hair is not upright");
+    returnPose.tilt(0);
+    let previous=front.centers, maxStep=0;
+    for(let i=0;i<=150;i++) {
       const state=returnPose.frame(i*1000/60);
-      if (i<27) continue;
       const x=measure(state).centers;
       maxStep=Math.max(maxStep,...x.map((v,k)=>Math.abs(v-previous[k])));
       previous=x;
@@ -238,7 +240,37 @@ try {
       ctx.clearRect(0,0,300,300);
       ctx.drawImage(canvas,730,338,360,360,0,0,300,300);
     }
-    const differences=[], mirror=[],eyeErrors=[];
+    // Sample the outer corner, arch and inner corner in a 300 px crop.
+    // The reference is a three-quarter view. Average left and right after
+    // levelling, and skip the far corner where the fringe hides the ink.
+    function lidProfile() {
+      const data=ctx.getImageData(0,0,300,300).data;
+      return [64,72,80,90,98,104].map(x=>{
+        const upper=[],lower=[];
+        for(const column of [x,299-x]) {
+          const channel=(y,c)=>data[4*(y*300+column)+c];
+          let top=0,bottom=0;
+          for(let y=99;y<169;y++) {
+            const r=channel(y,0),g=channel(y,1),b=channel(y,2);
+            if(!top && g<84 && b<124 && channel(y+1,1)<94 &&
+               channel(y+4,1)<94 && channel(y+4,2)<145) top=y;
+            // The white or blue surface below the upper lash ends at the rim.
+            if(top && ((b>r+14 && b>g+6) || (r>215 && g>213 && b>=r-4))) bottom=y;
+          }
+          if(top) upper.push(top);
+          if(bottom>top+8 && bottom<168) lower.push(bottom);
+        }
+        const mean=values=>values.length?values.reduce((a,b)=>a+b)/values.length:null;
+        return {upper:mean(upper),lower:mean(lower)};
+      });
+    }
+    const shapeErrors={upper:[],lower:[]};
+    const differences=[], mirror=[],eyeErrors=[],restErrors=[];
+    function rgbError(a,b) {
+      let sum=0;
+      for(let i=0;i<a.length;i++) if(i%4!==3) sum+=Math.abs(a[i]-b[i]);
+      return sum*4/(3*a.length);
+    }
     const axis={};
     function centre(x,y,width,height,match) {
       const data=ctx.getImageData(x,y,width,height).data;
@@ -261,6 +293,23 @@ try {
       ctx.save(); ctx.translate(135,178);ctx.rotate(.314);ctx.scale(.82,.82);
       ctx.drawImage(ref,-842,-465);ctx.restore();
       const original=eyes();
+      // Score the actual resting expression separately from the forced
+      // centred gaze used below for geometry and reflection checks.
+      const lips=()=>ctx.getImageData(110,184,80,64).data;
+      const refLips=lips(),refLids=lidProfile();
+      const resting=new Temper(0,{idle:false,gaze:false});
+      resting.setPortrait(name,0,true);
+      for(let i=0;i<150;i++) resting.frame(i*1000/60);
+      frontView(resting.frame(2500));
+      for(const [i,lid] of lidProfile().entries()) {
+        for(const key of ["upper","lower"]) {
+          if(key==="lower" && name==="smile") continue;
+          if(lid[key]!=null && refLids[i][key]!=null)
+            shapeErrors[key].push(Math.abs(lid[key]-refLids[i][key]));
+        }
+      }
+      const eyesMAE=eyes().reduce((n,e,i)=>n+rgbError(e.rgb,original[i].rgb),0)/2;
+      restErrors.push({name,eyes:eyesMAE,lips:rgbError(lips(),refLips)});
       const modelPose=new Temper(0,{idle:false,gaze:false});
       modelPose.setPortrait(name,0,true);
       modelPose.perform({pose:"upright",durationMs:5000},0);
@@ -272,10 +321,8 @@ try {
       // match its mean height, without reproducing its lateral tilt.
       const [upper,lower]=original[0].lines.map((v,k)=>(v+original[1].lines[k])/2);
       live.forEach(({lines,rgb},i)=>{
-        let error=0;
-        for(let k=0;k<rgb.length;k++) if (k%4!==3) error+=Math.abs(rgb[k]-original[i].rgb[k]);
         const brow=lines[0]-upper, lash=lines[1]-lower;
-        differences.push({name,side:i,brow,lash,gap:lash-brow,mae:+(error*4/(3*rgb.length)).toFixed(1)});
+        differences.push({name,side:i,brow,lash,gap:lash-brow,mae:+rgbError(rgb,original[i].rgb).toFixed(1)});
       });
       // Test both sides at mirrored positions. Side glances deliberately
       // move both pupils in one direction, so compare the lid heights only.
@@ -323,7 +370,11 @@ try {
     }
     const meanRGB=+(differences.reduce((sum,d)=>sum+d.mae,0)/differences.length).toFixed(2);
     const worst=key=>Math.max(...differences.map(d=>Math.abs(d[key])));
-    const facial={axis,mirror:Math.max(...mirror),meanRGB,seam,scans,brow:worst("brow"),lash:worst("lash"),gap:worst("gap"),mae:worst("mae"),
+    const average=key=>+(restErrors.reduce((n,row)=>n+row[key],0)/restErrors.length).toFixed(2);
+    const natural={count:restErrors.length,eyes:average("eyes"),lips:average("lips")};
+    const contours=Object.fromEntries(Object.entries(shapeErrors).map(([key,errors])=>
+      [key,{samples:errors.length,mae:+(errors.reduce((a,b)=>a+b,0)/errors.length).toFixed(2)}]));
+    const facial={contours,natural,axis,mirror:Math.max(...mirror),meanRGB,seam,scans,brow:worst("brow"),lash:worst("lash"),gap:worst("gap"),mae:worst("mae"),
       eyeErrors};
     const pixels=new Uint8Array(360*265*4);
     const sheet=document.createElement("canvas");
@@ -400,10 +451,16 @@ try {
   },pkg.manifest.characters.map(file=>file.slice(4,-4)));
   const {url,...stats}=report;
   if(out)writeFileSync(join(out,"poses.png"),Buffer.from(url.split(",")[1],"base64"));
-  console.log(browser.version(),stats);
+  console.log(browser.version(),stats,stats.facial.contours);
   assert.deepEqual(errors,[]);
   assert.equal(stats.error,0);
   const {facial}=stats;
+  assert.equal(facial.natural.count,15);
+  const {upper,lower}=facial.contours;
+  assert.ok(upper.samples>=84 && lower.samples>=75,"visible eye contours");
+  assert.ok(upper.mae<2 && lower.mae<3,"lid curvature and corner height");
+  // The previous rig scored 56.62 / 10.03 on these registered RGB patches.
+  assert.ok(facial.natural.eyes<45 && facial.natural.lips<8,"resting expression drift");
   assert.ok(facial.scans>950,"enough lash-to-iris columns to judge continuity");
   assert.equal(facial.seam,0,"no exposed skin between upper lashes and irises");
   assert.ok(facial.gap<=3 && facial.brow<=3 && facial.lash<=2,"original brow and lid placement");

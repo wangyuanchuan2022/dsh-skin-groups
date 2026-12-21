@@ -13,11 +13,11 @@ const run = (pose,start,end) => {
   return pose.frame(end);
 };
 
-test("a stationary pointer starts tilted and never yields a non-finite pose", () => {
+test("a stationary pointer starts upright and never yields a non-finite pose", () => {
   for (const idle of [true,false]) for (const gaze of [true,false]) {
     const pose=new Temper(0,{idle,gaze});
-    assert.equal(pose.frame(0).roll,-.314);
-    assert.equal(pose.frame(440).roll,-.314);
+    assert.equal(pose.frame(0).roll,0);
+    assert.ok(Math.abs(run(pose,0,440).roll)<.017);
     for(let t=440;t<20000;t+=11) {
       const {weights,...state}=pose.frame(t);
       assert.ok([...Object.values(weights),...Object.values(state)].every(Number.isFinite));
@@ -26,11 +26,17 @@ test("a stationary pointer starts tilted and never yields a non-finite pose", ()
   }
 });
 
-test("the opening levels out and a stationary pointer does not introduce a constant lean",()=>{
+test("the opening is upright and a stationary pointer does not introduce a constant lean",()=>{
   const p=fresh();
   p.setPortrait("normal",0,true);
-  assert.equal(p.frame(0).roll,-.314);
-  run(p,0,2500);
+  assert.equal(p.frame(0).roll,0);
+  assert.ok(mouthShape(p.frame(0).weights).height>30);
+  for(let t=0;t<2000;t+=16) {
+    const state=p.frame(t);
+    assert.ok(Math.max(Math.abs(state.roll),Math.abs(state.drapeRoll))<.017);
+    assert.equal(state.weights.blinkL+state.weights.blinkR,0);
+  }
+  run(p,2000,2500);
   let min=0,max=0,sum=0;
   for(let i=0;i<3600;i++) {
     const {roll,yaw,pitch}=p.frame(2500+i*1000/60);
@@ -40,6 +46,20 @@ test("the opening levels out and a stationary pointer does not introduce a const
   }
   assert.ok(min<0 && max>0 && Math.max(-min,max)<.017);
   assert.ok(Math.abs(sum/3600)<.001);
+});
+
+test("the painted gaze offset never reverses pointer tracking",()=>{
+  const p=new Temper(0,{idle:false,gaze:true});
+  p.setPortrait("normal",0,true);
+  const offset=p.frame(0).weights.artLook;
+  assert.ok(offset>0);
+  for (const dir of [-1,1]) {
+    const time=dir<0?500:1500;
+    p.aim(dir,0,time);
+    const {weights}=run(p,time,time+290);
+    assert.equal(weights.artLook,offset);
+    assert.ok(weights["lookX"+dir]>0);
+  }
 });
 
 test("tilt-aware hit regions and unilateral cheek compression", () => {
@@ -138,7 +158,7 @@ test("rounded, spread and open keys blend into a single resting mouth", () => {
   assert.ok(protest.lift<0 && protest.width<e.width && protest.height>0);
   assert.ok(mouthShape({brow1:.8}).curl>.9 && mouthShape({"brow-1":.8}).curl<-.9);
   const pose=fresh();
-  assert.ok(mouthShape(pose.frame(0).weights).height>30);
+  assert.equal(mouthShape(pose.frame(0).weights).height,0);
   let prev=mouthShape(run(pose,0,2100).weights);
   assert.equal(prev.height,0);
   for (const [j,k] of [..."AIUEO"].entries()) {
@@ -324,14 +344,15 @@ test("both loose tips follow head motion with different lag and settle",()=>{
 test("shoulder release trails the head and settles after a repeated tilt",()=>{
   for(const hz of [30,60,144]) {
     const p=new Temper(0,{idle:false,gaze:false});
-    let previous=-.314;
+    let previous=0;
     for(let i=0;i<=hz*6;i++) {
       const now=i*1000/hz;
       if (i===2*hz || i===3*hz) p.tilt(now);
       const {roll,drapeRoll}=p.frame(now);
       if (!i) assert.equal(drapeRoll,roll);
       assert.ok(Math.abs(drapeRoll-previous)*hz<.9,"no pop during release or reversal");
-      if (i===hz) assert.ok(drapeRoll<roll-.05,"tips still moving off the shoulder");
+      if (i===hz) assert.equal(drapeRoll,0);
+      if (i===4.25*hz) assert.ok(drapeRoll<roll-.05,"tips still moving off the shoulder");
       if (i===2.5*hz) assert.ok(drapeRoll>roll+.05,"tips follow back onto the shoulder");
       if (i===2*hz || i===6*hz) assert.ok(Math.abs(drapeRoll)<.001);
       previous=drapeRoll;

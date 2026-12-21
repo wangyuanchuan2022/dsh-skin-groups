@@ -161,6 +161,13 @@ async function checkXi(settings, editor, btn) {
     const animated=await actor.elementHandle();
     assert.ok(await animated.evaluate(el=>!!el.getContext("webgl2") &&
       [...el.parentNode.querySelectorAll("img")].every(copy=>!!copy.style.mask)));
+    const strokes=await opening.evaluate(stage=>{
+      if(stage.dataset.renderer!=="xi-upright") throw Error("Expected the upright sketch");
+      const paths=[...stage.querySelectorAll("svg [data-ink] path")];
+      return paths.map(el=>el.getAttribute("d"));
+    });
+    assert.ok(strokes.includes("M910 569C897 564 867 554 846 541Q811 519 795 486"));
+    assert.deepEqual(strokes.slice(-2).map(d=>d.match(/M\d+ \d+/)[0]),["M530 462","M1321 520"]);
     if(skip) await page.keyboard.press("Escape");
     else if (process.env.SCREENSHOTS) {
       await page.waitForFunction(el=>parseFloat(getComputedStyle(el.parentNode).opacity)>.96,animated);
@@ -170,7 +177,7 @@ async function checkXi(settings, editor, btn) {
     await live.waitFor();
     assert.equal(await page.locator(".dshsg-xi canvas").count(),1);
     assert.ok(await animated.evaluate(el=>el===document.querySelector(".dshsg-xi canvas")));
-    if(!skip) await screenshot("xi-landed",page);
+    if(!skip) {await checkStrokes(page,strokes);await screenshot("xi-landed",page);}
   }
   // Simulate a missing atlas during startup. Keep the original visible
   // and allow the user to dismiss the opening normally.
@@ -184,6 +191,53 @@ async function checkXi(settings, editor, btn) {
   assert.ok(await page.locator(".dshsg-backdrop__portrait-pair.is-front").first().evaluate(pair=>
     !!pair.portraitBase?.naturalWidth && !pair.portraitBase.style.mask && !pair.portraitBase.portraitExpression.style.mask));
   console.log("Xi tool, WebGL, inbox round trip and opt-out passed");
+}
+
+async function checkStrokes(page,drawings) {
+  // Check the captured SVG after playback so geometry inspection cannot stall the animation.
+  assert.equal(new Set(drawings).size, drawings.length, "Repeated SVG path");
+  const intersections = await page.evaluate(drawings => {
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    const cells = new Map(), hits = [], close = new Map();
+    // Flatten each subpath separately. A moveto never draws a connecting line.
+    for (const [id, d] of drawings.flatMap(d => d.split(/(?=M)/)).entries()) {
+      path.setAttribute("d", d);
+      const length = path.getTotalLength(), n = Math.ceil(length / 1.5);
+      let from = path.getPointAtLength(0);
+      for (let i = 0; i < n; i++) {
+        const to = path.getPointAtLength((i + 1) * length / n);
+        const { x, y } = from, dx = to.x - x, dy = to.y - y;
+        from = to;
+        const cell = Math.floor(y / 8) * 1000 + Math.floor(x / 8);
+        for (let row = -1; row <= 1; row++) for (let col = -1; col <= 1; col++) {
+          for (const b of cells.get(cell + row * 1000 + col) ?? []) {
+            if (b.id === id && Math.abs(b.i - i) < 2) continue;
+            const det = dx * b.dy - dy * b.dx;
+            // A near-parallel retrace can look like a thick double stroke without ever crossing.
+            if (Math.abs(det) < .3 && Math.min(i, n - i - 1, b.i, b.n - b.i - 1) >= 4 &&
+                Math.hypot(b.x - x, b.y - y) < 1.6) {
+              const pair = id + "/" + b.id;
+              if (!close.has(pair)) close.set(pair, new Set());
+              close.get(pair).add(i);
+            }
+            if (!det) continue;
+            const t = ((b.x - x) * b.dy - (b.y - y) * b.dx) / det;
+            const u = ((b.x - x) * dy - (b.y - y) * dx) / det;
+            if (t < 0 || t >= 1 || u < 0 || u >= 1) continue;
+            // Two source units allow the round ends of intentional joins to meet.
+            if (Math.min(i + t, n - i - t) * length / n <= 2 ||
+                Math.min(b.i + u, b.n - b.i - u) * b.step <= 2) continue;
+            hits.push({ x, y, id, other: b.id });
+          }
+        }
+        if (!cells.has(cell)) cells.set(cell, []);
+        cells.get(cell).push({ id, i, n, step: length / n, x, y, dx, dy });
+      }
+    }
+    for (const [pair, samples] of close) if (samples.size >= 7) hits.push({ pair, count: samples.size });
+    return hits;
+  }, drawings);
+  assert.deepEqual(intersections, [], "Unexpected crossing in the portrait SVG");
 }
 
 async function smoke() {
@@ -606,50 +660,7 @@ try {
   await entrance.waitFor({ state: "detached", timeout: 7500 });
   await breathing.waitFor();
   await screenshot("boot-end", page);
-  // Check the captured SVG after playback so geometry inspection cannot stall the animation.
-  assert.equal(new Set(drawings).size, drawings.length, "Repeated SVG path");
-  const intersections = await page.evaluate(drawings => {
-    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    const cells = new Map(), hits = [], close = new Map();
-    // Flatten each subpath separately. A moveto never draws a connecting line.
-    for (const [id, d] of drawings.flatMap(d => d.split(/(?=M)/)).entries()) {
-      path.setAttribute("d", d);
-      const length = path.getTotalLength(), n = Math.ceil(length / 1.5);
-      let from = path.getPointAtLength(0);
-      for (let i = 0; i < n; i++) {
-        const to = path.getPointAtLength((i + 1) * length / n);
-        const { x, y } = from, dx = to.x - x, dy = to.y - y;
-        from = to;
-        const cell = Math.floor(y / 8) * 1000 + Math.floor(x / 8);
-        for (let row = -1; row <= 1; row++) for (let col = -1; col <= 1; col++) {
-          for (const b of cells.get(cell + row * 1000 + col) ?? []) {
-            if (b.id === id && Math.abs(b.i - i) < 2) continue;
-            const det = dx * b.dy - dy * b.dx;
-            // A near-parallel retrace can look like a thick double stroke without ever crossing.
-            if (Math.abs(det) < .3 && Math.min(i, n - i - 1, b.i, b.n - b.i - 1) >= 4 &&
-                Math.hypot(b.x - x, b.y - y) < 1.6) {
-              const pair = id + "/" + b.id;
-              if (!close.has(pair)) close.set(pair, new Set());
-              close.get(pair).add(i);
-            }
-            if (!det) continue;
-            const t = ((b.x - x) * b.dy - (b.y - y) * b.dx) / det;
-            const u = ((b.x - x) * dy - (b.y - y) * dx) / det;
-            if (t < 0 || t >= 1 || u < 0 || u >= 1) continue;
-            // Two source units allow the round ends of intentional joins to meet.
-            if (Math.min(i + t, n - i - t) * length / n <= 2 ||
-                Math.min(b.i + u, b.n - b.i - u) * b.step <= 2) continue;
-            hits.push({ x, y, id, other: b.id });
-          }
-        }
-        if (!cells.has(cell)) cells.set(cell, []);
-        cells.get(cell).push({ id, i, n, step: length / n, x, y, dx, dy });
-      }
-    }
-    for (const [pair, samples] of close) if (samples.size >= 7) hits.push({ pair, count: samples.size });
-    return hits;
-  }, drawings);
-  assert.deepEqual(intersections, [], "Unexpected crossing in the portrait SVG");
+  await checkStrokes(page,drawings);
   const setEntrance = async checked => {
     // The portrait mounts before DSH has restored the active workspace and its dialogs.
     await editor.waitFor();
