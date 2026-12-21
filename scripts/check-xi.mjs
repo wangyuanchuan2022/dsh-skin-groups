@@ -29,6 +29,24 @@ try {
     const {Temper}=await import("/motion.js");
     const canvas=document.querySelector("canvas"), image=document.querySelector("img");
     const model=await loadHead();
+    const atlas=document.createElement("canvas");
+    atlas.width=model.atlas.width; atlas.height=model.atlas.height;
+    const surface=atlas.getContext("2d",{willReadFrequently:true});
+    surface.drawImage(model.atlas,0,0);
+    // The two flat painted ear tabs are opaque. The shoulder alpha test alone
+    // cannot tell whether one reappears when the face turns away.
+    function tabAlpha(id,x,y) {
+      const {coords,vertices}=model.meshes.find(m=>m.id===id);
+      function map(pos,axis) {
+        const bounds=list=>list.filter((_,i)=>i%2===axis);
+        const v=bounds(vertices), uv=bounds(coords);
+        const t=(pos-Math.min(...v))/(Math.max(...v)-Math.min(...v));
+        return Math.round((Math.min(...uv)+t*(Math.max(...uv)-Math.min(...uv)))*atlas.width);
+      }
+      const pixels=surface.getImageData(map(x,0)-5,map(y,1)-10,10,20).data;
+      return pixels.filter((_,i)=>i%4===3).reduce((a,b)=>a+b,0)/200;
+    }
+    const tabs=[tabAlpha(2,465,741),tabAlpha(3,1154,775)];
     const draw=createRenderer(canvas,image,model);
     model.atlas.close();
     const gl=canvas.getContext("webgl2");
@@ -79,7 +97,7 @@ try {
         render(state,[roll,yaw,pitch,key]);
       }
     }
-    return {frames,holes,first,error:gl.getError(),url:sheet.toDataURL()};
+    return {frames,holes,first,tabs,error:gl.getError(),url:sheet.toDataURL()};
   });
   const {url,...stats}=report;
   if(out)writeFileSync(join(out,"poses.png"),Buffer.from(url.split(",")[1],"base64"));
@@ -87,4 +105,5 @@ try {
   assert.deepEqual(errors,[]);
   assert.equal(stats.error,0);
   assert.equal(stats.holes,0);
+  assert.deepEqual(stats.tabs,[0,0]);
 } finally { await browser.close(); }

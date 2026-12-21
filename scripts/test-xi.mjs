@@ -116,6 +116,8 @@ test("rounded, spread and open keys blend into a single resting mouth", () => {
   assert.ok(a.height>e.height && e.height>i.height && i.teeth>u.teeth);
   assert.ok(u.width<o.width && o.width<e.width && u.height<o.height && o.round>.7);
   assert.equal(mouthShape({}).height,0);
+  const protest=mouthShape({E:1,"brow-1":.86});
+  assert.ok(protest.lift<0 && protest.width<e.width && protest.height>0);
   assert.ok(mouthShape({brow1:.8}).curl>.9 && mouthShape({"brow-1":.8}).curl<-.9);
   const pose=fresh();
   assert.ok(mouthShape(pose.frame(0).weights).height>30);
@@ -160,4 +162,19 @@ test("tilt starts from the current roll even on repeated clicks during the retur
     last=state.roll; velocity=step;
   }
   assert.ok(Math.abs(last)<.0001);
+});
+
+test("repeated host samples cannot freeze a vowel or reset its attack", () => {
+  for (const hz of [30,60,144]) {
+    const pose=fresh();
+    for(let i=0;i<hz;i++){
+      const t=2200+i*1000/hz;
+      pose.say("A",100,t);
+      pose.frame(t);
+    }
+    assert.ok(pose.frame(3200).weights.A>.999);
+    pose.say("I",60,3200);
+    assert.ok(pose.frame(3260).weights.I>.6);
+    assert.equal(pose.frame(6000).weights.I,0);
+  }
 });
