@@ -231,3 +231,21 @@ test("both loose tips follow head motion with different lag and settle",()=>{
   assert.ok(peak>.25 && difference>.025);
   assert.ok(Math.abs(last)<.001);
 });
+
+test("shoulder release trails the head and settles after a repeated tilt",()=>{
+  for(const hz of [30,60,144]) {
+    const p=new Temper(0,{idle:false,gaze:false});
+    let previous=-.314;
+    for(let i=0;i<=hz*6;i++) {
+      const now=i*1000/hz;
+      if (i===2*hz || i===3*hz) p.tilt(now);
+      const {roll,drapeRoll}=p.frame(now);
+      if (!i) assert.equal(drapeRoll,roll);
+      assert.ok(Math.abs(drapeRoll-previous)*hz<.9,"no pop during release or reversal");
+      if (i===hz) assert.ok(drapeRoll<roll-.05,"tips still moving off the shoulder");
+      if (i===2.5*hz) assert.ok(drapeRoll>roll+.05,"tips follow back onto the shoulder");
+      if (i===2*hz || i===6*hz) assert.ok(Math.abs(drapeRoll)<.001);
+      previous=drapeRoll;
+    }
+  }
+});

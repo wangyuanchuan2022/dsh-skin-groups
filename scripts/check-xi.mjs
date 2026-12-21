@@ -77,7 +77,11 @@ try {
     const neutral=new Temper(0,{gaze:false,idle:false}).frame(0);
     let minConnected=1, lowest=0;
     function probe(roll,yaw,pitch) {
-      paint({...neutral,roll,drapeRoll:roll,yaw,pitch,weights:{["turn"+yaw+","+pitch]:1}});
+      return measure({...neutral,roll,drapeRoll:roll,yaw,pitch,weights:{["turn"+yaw+","+pitch]:1}});
+    }
+    function measure(state) {
+      const {roll}=state;
+      paint(state);
       context.readPixels(400,0,width,height,context.RGBA,context.UNSIGNED_BYTE,rgba);
       if (context.getError()) throw Error("Failed to read hair coverage");
       // Flood from the crown, ignoring soft shadows, fine flyaways and
@@ -107,7 +111,7 @@ try {
         connected[side]+=seen[i];
         if(y>=625 && y<=700) {
           band[side]++; sum[side]+=x;
-          if(x>=720 && x<=1110) shoulder[side]++;
+          if(x>=680 && x<=1133) shoulder[side]++;
         }
       }
       for(const side of [0,1]) {
@@ -121,6 +125,18 @@ try {
     const left=probe(0,-1,0), right=probe(0,1,0);
     for(const roll of [-.32,0,.18]) for(const yaw of [-1,0,1]) for(const pitch of [-1,0,1]) {
       probe(roll,yaw,pitch);
+    }
+    // Follow real, unmodified motion states as the hair slips off the
+    // shoulder. A static pose test would miss a snap between two good keys.
+    const returnPose=new Temper(0,{idle:false,gaze:false});
+    let previous=tilt.centers[0], maxStep=0, release;
+    for(let i=0;i<=120;i++) {
+      const state=returnPose.frame(i*1000/60);
+      if (i<27) continue;
+      const x=measure(state).centers[0];
+      maxStep=Math.max(maxStep,Math.abs(x-previous));
+      previous=x;
+      if (i===120) release=x;
     }
     const draw=createRenderer(canvas,image,model);
     model.close();
@@ -172,7 +188,7 @@ try {
         render(state,[roll,yaw,pitch,key]);
       }
     }
-    return {frames,holes,first,tabs,gaps,tips,stray,front,tilt,left,right,minConnected,lowest,error:gl.getError(),url:sheet.toDataURL()};
+    return {frames,holes,first,tabs,gaps,tips,stray,front,tilt,left,right,minConnected,lowest,maxStep,release,error:gl.getError(),url:sheet.toDataURL()};
   });
   const {url,...stats}=report;
   if(out)writeFileSync(join(out,"poses.png"),Buffer.from(url.split(",")[1],"base64"));
@@ -188,6 +204,7 @@ try {
   const {front,tilt}=stats;
   assert.ok(Math.abs(front.centers[0]+front.centers[1]-1820)<24,"balanced upright hair");
   assert.ok(Math.abs(front.bottom[0]-front.bottom[1])<18,"tips rest at similar heights");
+  assert.ok(stats.maxStep<=12 && Math.abs(stats.release-front.centers[0])<=2,"smooth return to rest");
   assert.deepEqual(front.shoulder,[0,0],"both shoulders clear at rest");
   assert.ok(tilt.shoulder[0]>500 && tilt.shoulder[1]===0,"only the lower lock rests on the shoulder");
   assert.ok(stats.tilt.bottom[0]-stats.front.bottom[0]>22 && stats.front.bottom[1]-stats.tilt.bottom[1]>16,
