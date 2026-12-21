@@ -2,7 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
-import { Temper, Spring, hitZone } from "../lib/xi/motion.js";
+import { HeadpatReports, ABNORMAL_HEADPAT_GROUP } from "../lib/headpat-reports.js";
+import { touchAction } from "../lib/xi/live.js";
+import { Temper, Spring, hitZone, actingCue } from "../lib/xi/motion.js";
 import { unpackHead, mouthShape } from "../lib/xi/render.js";
 
 const fresh = () => new Temper(0, {idle:true,gaze:true});
@@ -248,4 +250,72 @@ test("shoulder release trails the head and settles after a repeated tilt",()=>{
       previous=drapeRoll;
     }
   }
+});
+
+test("agent cues are bounded, interruptible and independent of the mouse and visemes",()=>{
+  assert.equal(actingCue({}),null);
+  for(const args of [{pose:"__proto__"},{expression:"unknown"},{pose:"tilt",durationMs:599},
+    {pose:"nod",durationMs:5001},{expression:"smile",durationMs:NaN},{expression:"smile",durationMs:900.5}]) {
+    assert.equal(actingCue(args),null);
+  }
+  const p=new Temper(0,{idle:false,gaze:false});
+  run(p,0,2200);
+  assert.ok(p.perform({expression:"smile",pose:"tilt"},2200));
+  const smile=run(p,2200,3000);
+  assert.ok(smile.roll<-.25 && smile.weights.smile>.8);
+  p.say("U",470,3000);
+  const talking=run(p,3000,3200);
+  assert.ok(talking.weights.U>.9);
+  p.perform({pose:"lookRight",expression:"pout"},3200);
+  assert.equal(p.frame(3200).roll,talking.roll);
+  const look=run(p,3200,3950);
+  assert.ok(look.yaw>.5 && look.puff>.9 && look.weights.frown>.9);
+  p.perform({expression:"winkLeft"},3950);
+  const wink=run(p,3950,4230);
+  assert.ok(wink.weights.shutR>.85 && wink.weights.shutL===0);
+  assert.equal(p.irritation,0);
+  assert.equal(p.ignoreUntil,-Infinity);
+  const rest=run(p,4230,7200);
+  assert.ok(!p.action && Math.abs(rest.roll)+Math.abs(rest.yaw)<.001);
+});
+
+test("a complete gesture gets one screen-relative label, cancellation gets none",()=>{
+  assert.equal(touchAction({zone:"hair",path:0}),"head");
+  assert.equal(touchAction({zone:"hair",path:36,stroke:true}),"stroke");
+  assert.equal(touchAction({zone:"hair",path:58,stroke:true,rub:true}),"rub");
+  assert.equal(touchAction({zone:"hair",path:500,cancelled:true}),undefined);
+  assert.equal(touchAction({zone:"L",path:2}),"cheekRight");
+  assert.equal(touchAction({zone:"R",path:2}),"cheekLeft");
+  assert.equal(touchAction({zone:"fin",path:29,x:1160,lastX:1189}),"finRight");
+  assert.equal(touchAction({zone:"tuft",path:48,x:703,lastX:660}),"tuftLeft");
+});
+
+test("one touch reaches only the bound inbox, with strict vocabulary and retry deduplication",()=>{
+  const inbox=[];
+  const agent={session:{id:"s"},inject:m=>inbox.push(m)};
+  const ctx={get:()=>({get:id=>id==="s"?agent:null})};
+  const group=ABNORMAL_HEADPAT_GROUP;
+  let enabled=true;
+  const service=new HeadpatReports(ctx,()=>({id:group}),()=>5000,()=>enabled);
+  const round={clientId:"client",roundId:"round",sessionId:"s",group,
+    count:1,startedAt:10,lastAt:100,endedAt:3100};
+  assert.equal(service.deliver(round).code,"below_threshold");
+  const tap={...round,actions:{cheekLeft:1}};
+  assert.equal(service.deliver({...tap,sessionId:"other"}).code,"agent_unavailable");
+  enabled=false;
+  assert.equal(service.deliver(tap).code,"touch_inactive");
+  enabled=true;
+  for(const actions of [{cheekLeft:2},{cheekLeft:0},{"<script>":1},{constructor:1},null,[]]){
+    assert.equal(service.deliver({...tap,actions}).code,"invalid_report");
+  }
+  assert.equal(service.deliver(tap).delivered,true);
+  assert.equal(service.deliver(tap).duplicate,true);
+  assert.equal(service.deliver({...tap,actions:{fin:1}}).code,"round_conflict");
+  assert.equal(inbox.length,1);
+  assert.match(inbox[0].content[0].text,/戳左脸×1/);
+  assert.equal(inbox[0].source.kind,"headpat-report");
+  assert.equal(service.deliver({...round,roundId:"classic",count:6}).delivered,true);
+  assert.match(inbox[1].content[0].text,/click-round/);
+  service.dispose();
+  assert.equal(service.deliver(tap).code,"disposed");
 });

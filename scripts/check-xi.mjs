@@ -198,6 +198,21 @@ try {
         render(state,[roll,yaw,pitch,key]);
       }
     }
+    const actor=new Temper(0,{idle:true,gaze:true});
+    const actions=[["smile","tilt"],["delighted","nod"],["surprised","lookLeft"],
+      ["winkLeft","lookRight"],["pout","shake"],["winkRight","upright"]];
+    for(let i=0;i<120+actions.length*150;i++) {
+      const now=i*1000/60;
+      if (i>=120 && (i-120)%150===0) {
+        const [expression,pose]=actions[(i-120)/150];
+        if (!actor.perform({expression,pose},now)) throw Error("Invalid test gesture");
+      }
+      const state=actor.frame(now);
+      if (i>=120 && i%4===0) {
+        render(state,"actor "+i);
+        measure(state);
+      }
+    }
     return {frames,holes,first,tabs,gaps,tips,stray,front,tilt,left,right,minConnected,lowest,maxStep,release,error:gl.getError(),url:sheet.toDataURL()};
   });
   const {url,...stats}=report;

@@ -62,6 +62,10 @@ test("live portrait is opt-in per skin and survives export", t => {
   assert.equal(saved.portraitTiming.b, undefined);
   assert.equal(readSkinPackage(skins.exportPackage("a")).settings.overrides.portraitTiming.live, true);
   assert.throws(() => skins.patchSettings("a", { portraitTiming: { live: 1 } }), { code: "invalid-package-config" });
+  state.patch({portraitTiming:{a:{touchFeedback:false}}});
+  assert.equal(state.get().portraitTiming.a.touchFeedback,false);
+  assert.equal(state.get().portraitTiming.a.live,true);
+  assert.throws(() => skins.patchSettings("a",{portraitTiming:{touchFeedback:"false"}}),{code:"invalid-package-config"});
 });
 
 test("entrance opt-out survives export and other portrait changes", t => {

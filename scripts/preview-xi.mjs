@@ -2,6 +2,7 @@
 import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { readSkinPackage } from "../lib/store.js";
+import { touchLabels } from "../lib/headpat-reports.js";
 
 const to = process.argv[2];
 if (!to) throw Error("Provide a preview output folder");
@@ -32,13 +33,23 @@ p{font-size:14px;color:#adc1dd;line-height:1.85;margin:0 0 18px}
 button{color:inherit;background:#162a47;border:1px solid #325073;cursor:pointer;font:inherit;padding:8px 0;border-radius:9px;flex:1}
 button:hover,button:focus-visible{border-color:#79e1ff}button[aria-pressed=true],button:active{color:#06223c;background:#a4e9ff}
 footer{font-size:11px;color:#849ab7}a{color:inherit}
+#acting{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin:8px 0 18px}
+#feedback{color:#d5e8fa;margin:6px 0 10px;min-height:42px;line-height:1.5}
+@media(min-width:741px){aside{max-height:100dvh;overflow:auto;padding:24px}}
 @media(max-width:740px){body{display:block}main{height:59dvh}main.full #pair{width:min(100%,30dvh)}#pair{width:min(156%,91dvh)}aside{padding:15px 22px}h1{font-size:22px;display:inline;margin-left:10px}.buttons,p{margin:6px 0 12px}}
 </style>
 <main><div id="pair"><img id="base" alt="" draggable="false" src="${url(pkg.manifest.characterBase)}"><img id="expression" alt="" draggable="false" src="${url("cha_normal.png")}"></div></main>
 <aside><small>XI　/　溟月</small><h1>有脾气的汐</h1>
 <p>按住头发慢慢向下摸，或快速来回揉。试试轻戳一侧脸颊，再拉住呆毛松手。</p>
 <div class="buttons"><button id="zoom" aria-pressed="true">近景</button><button id="full" aria-pressed="false">全身</button><button id="again">偏头</button></div>
-<p>切到全身可拖动尾鳍。惹她生气后，稍等片刻，看看她会不会偷看你。</p>
+<small>试演模型动作</small>
+<div id="acting">
+<button data-cue="smile tilt">微笑偏头</button><button data-cue="delighted nod">笑着点头</button>
+<button data-cue="surprised lookLeft">惊讶左顾</button><button data-cue="winkLeft lookRight">眨眼右望</button>
+<button data-cue="pout shake">鼓腮摇头</button><button data-cue="neutral upright">恢复自然</button>
+</div>
+<small>触摸反馈预览</small>
+<p id="feedback" aria-live="polite">试试摸头或拖尾鳍。这里仅在本地演示，不会发送给模型。</p>
 <small>元音口型</small><div class="buttons" id="vowels">${[..."AIUEO"].map(x=>"<button>"+x+"</button>").join("")}</div>
 <p id="status" role="status">正在载入本地头模…</p>
 <footer>原型 上善无形 · 二创 ZipZipPipe<br>鲸鱼女仆皮肤 Rafistev · <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a><br>头部重绘、分层与互动改编 · 非官方同人</footer></aside>
@@ -47,7 +58,14 @@ const resources=${JSON.stringify(resources)};
 ${code}
 ${modules}
 const $=s=>document.getElementById(s), pair=$("pair"), base=$("base"), image=$("expression"), status=$("status");
-const controller={layoutImage(){},canTouchPortrait:e=>!!e.target.closest("main"),portraitClicks:{hit(){}}};
+const names=${JSON.stringify(touchLabels)};
+let timer,counts={};
+const controller={layoutImage(){},canTouchPortrait:e=>!!e.target.closest("main"),recordTouch(kind){
+ counts[kind]=(counts[kind]||0)+1;
+ $("feedback").textContent="本轮 · "+Object.entries(counts).map(([k,n])=>names[k]+"×"+n).join("、");
+ clearTimeout(timer);
+ timer=setTimeout(()=>{counts={};$("feedback").textContent=$("feedback").textContent.replace("本轮","上一轮");},3000);
+}};
 const life={pair,image,idle:true,gaze:true};pair.portraitBase=base;
 await Promise.all([base.decode(),image.decode()]);
 async function start(){
@@ -57,6 +75,11 @@ async function start(){
  try{await mount(controller,life,session.signal,fail);status.textContent="本地互动已就绪"}catch(error){if(error.name!=="AbortError")fail(error)}
 }
 $("again").onclick=()=>life.tilt?.();
+$("acting").onclick=e=>{
+ if(!e.target.dataset.cue) return;
+ const [expression,pose]=e.target.dataset.cue.split(" ");
+ life.perform?.({expression,pose,durationMs:1800});
+};
 for(const mode of ["zoom","full"])$(mode).onclick=()=>{pair.parentElement.classList.toggle("full",mode==="full");for(const key of ["zoom","full"])$(key).setAttribute("aria-pressed",key===mode)};
 $("vowels").onclick=e=>{if(e.target.matches("button"))life.say?.(e.target.textContent,820)};
 start();

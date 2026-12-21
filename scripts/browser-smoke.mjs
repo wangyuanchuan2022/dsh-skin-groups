@@ -25,6 +25,9 @@ const screenshot = async (name, target) => {
   if (process.env.SCREENSHOTS) await target.screenshot({ path: join(process.env.SCREENSHOTS, name + ".png") });
 };
 const reply = "这是本地回归测试的会话回复。";
+const xi = process.argv.includes("--xi");
+const requests = [];
+const cue = {expression:"delighted",pose:"tilt",durationMs:4400};
 const model = createServer(async (req, res) => {
   if (!req.url.endsWith("/messages")) { res.writeHead(404).end(); return; }
   let body = "";
@@ -33,6 +36,16 @@ const model = createServer(async (req, res) => {
   const send = (type, data) => res.write("event: " + type + "\ndata: " + JSON.stringify({ type, ...data }) + "\n\n");
   send("message_start", { message: { id: "msg_fixture", role: "assistant", type: "message",
     content: [], model: JSON.parse(body).model, usage: { input_tokens: 0, output_tokens: 0 } } });
+  const data = JSON.parse(body);
+  if (xi && data.tools?.some(t => t.name === "switch_scene") && requests.push(data) === 1) {
+    send("content_block_start",{index:0,content_block:{type:"tool_use",id:"toolu_fixture",name:"switch_scene",input:{}}});
+    send("content_block_delta",{index:0,delta:{type:"input_json_delta",partial_json:JSON.stringify(cue)}});
+    send("content_block_stop",{index:0});
+    send("message_delta",{delta:{stop_reason:"tool_use"},usage:{output_tokens:8}});
+    send("message_stop");
+    res.end();
+    return;
+  }
   send("content_block_start", { index: 0, content_block: { type: "text", text: "" } });
   send("content_block_delta", { index: 0, delta: { type: "text_delta", text: reply } });
   send("content_block_stop", { index: 0 });
@@ -41,6 +54,77 @@ const model = createServer(async (req, res) => {
   res.end();
 });
 let host, browser, page, timer;
+async function checkXi(settings, editor, btn) {
+  const reports = [];
+  page.on("request", req => {
+    if (req.url().endsWith("/headpat/report")) reports.push(req.postDataJSON());
+  });
+  await settings.getByLabel("有脾气的汐", {exact:true}).click();
+  const feedback = settings.getByLabel("触摸反馈给模型", {exact:true});
+  await feedback.waitFor();
+  await page.keyboard.press("Escape");
+  await settings.waitFor({state:"hidden"});
+  const send = async text => {
+    await editor.fill(text);
+    await editor.press("Enter");
+  };
+  await send("微笑并偏头");
+  await page.getByText(reply, {exact:true}).first().waitFor();
+  const live = page.locator(".dshsg-xi canvas").first();
+  await live.waitFor();
+  await page.waitForTimeout(1600);
+  await screenshot("agent-tilt", page);
+  assert.equal(requests.length, 2);
+  const result = requests[1].messages.at(-1).content.find(item => item.type === "tool_result");
+  const output = JSON.parse(result.content[0].text);
+  assert.equal(output.applied, true);
+  assert.deepEqual(output.acting, cue);
+  await page.waitForTimeout(3950);
+  const box = await live.boundingBox();
+  const point = (x,y) => [box.x+x/1724*box.width,box.y+(y+100)/962*box.height];
+  await page.mouse.click(...point(800,445));
+  await page.waitForTimeout(125);
+  await page.mouse.click(...point(989,446));
+  const drag = async (x,y,a,b) => {
+    await page.mouse.move(...point(x,y));
+    await page.mouse.down();
+    await page.mouse.move(...point(a,b), {steps:10});
+    await page.mouse.up();
+  };
+  await drag(706,57,626,30);
+  await page.waitForTimeout(300);
+  await page.mouse.move(...point(815,216));
+  await page.mouse.down();
+  for(let i=0;i<19;i++){
+    await page.mouse.move(...point(815,216+i*5));
+    await page.waitForTimeout(20);
+  }
+  await page.mouse.up();
+  const delivered = page.waitForResponse(res => res.url().endsWith("/headpat/report"));
+  await drag(1604,1700,1470,1715);
+  assert.equal((await (await delivered).json()).delivered, true);
+  assert.equal(reports.length, 1);
+  assert.deepEqual(reports[0].actions, {cheekLeft:1,cheekRight:1,tuftLeft:1,stroke:1,finLeft:1});
+  assert.equal(requests.length, 2, "touches must not wake the model");
+  await send("刚刚的互动是什么");
+  await page.waitForTimeout(2400);
+  const content = requests[2].messages.at(-1).content;
+  assert.ok(content.some(item => item.text?.includes("戳左脸×1、戳右脸×1、向左拉呆毛×1、顺毛轻抚×1、向左拉尾鳍×1")));
+  await btn("账号菜单").click();
+  await page.getByRole("menuitem",{name:"设置"}).click();
+  await page.getByText("皮肤组",{exact:true}).first().click();
+  await feedback.click();
+  await page.waitForTimeout(800);
+  await page.keyboard.press("Escape");
+  await settings.waitFor({state:"hidden"});
+  await live.waitFor();
+  await page.mouse.click(...point(800,445));
+  await page.waitForTimeout(3500);
+  assert.equal(reports.length,1,"disabled touch reporting");
+  console.log("Xi tool, WebGL, inbox round trip and opt-out passed");
+}
+
+async function smoke() {
 try {
   model.listen(0, "127.0.0.1");
   await once(model, "listening");
@@ -98,7 +182,7 @@ try {
   });
   browser = await chromium.launch({ channel: "chrome", headless: true });
   console.log("DSH", version, "Chrome", browser.version());
-  page = await browser.newPage({ locale: "zh-CN", colorScheme: "dark", viewport: { width: 1800, height: 960 } });
+  page = await browser.newPage({ locale: "zh-CN", colorScheme: "dark", viewport: { width: xi ? 2330 : 1800, height: 960 } });
   const errors = [], previews = [];
   page.setDefaultTimeout(30000);
   page.on("pageerror", error => { console.error(error.message); errors.push(error.message); });
@@ -166,6 +250,11 @@ try {
   await settings.getByRole("combobox", { name: "默认皮肤组" }).selectOption(data.manifest.id);
   const canvas = page.locator("body.dshsg-canvas:not(.dshsg-rgb)");
   await canvas.waitFor();
+  if (xi) {
+    await checkXi(settings,editor,btn);
+    assert.deepEqual(errors,[]);
+    return;
+  }
   const enabled = settings.getByRole("checkbox", { name: "启用皮肤组" });
   await enabled.click();
   await page.locator("body:not(.dshsg-canvas)").waitFor();
@@ -793,3 +882,5 @@ try {
   model.close();
   if (dirname(home) === work) rmSync(home, { recursive: true, force: true, maxRetries: 3 });
 }
+}
+await smoke();
