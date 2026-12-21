@@ -26,6 +26,22 @@ test("a stationary pointer starts tilted and never yields a non-finite pose", ()
   }
 });
 
+test("the opening levels out and a stationary pointer does not introduce a constant lean",()=>{
+  const p=fresh();
+  p.setPortrait("normal",0,true);
+  assert.equal(p.frame(0).roll,-.314);
+  run(p,0,2500);
+  let min=0,max=0,sum=0;
+  for(let i=0;i<3600;i++) {
+    const {roll,yaw,pitch}=p.frame(2500+i*1000/60);
+    assert.equal(Math.abs(yaw)+Math.abs(pitch),0);
+    min=Math.min(min,roll);max=Math.max(max,roll);
+    sum+=roll;
+  }
+  assert.ok(min<0 && max>0 && Math.max(-min,max)<.017);
+  assert.ok(Math.abs(sum/3600)<.001);
+});
+
 test("tilt-aware hit regions and unilateral cheek compression", () => {
   for (const angle of [-.314,0,.14]) {
     const pose=fresh();
@@ -242,7 +258,7 @@ test("portrait eyes lead the mouth and brief cues preserve distinctive expressio
   assert.equal(run(p,3700,4550).weights.daze,1);
 });
 
-test("each original expression selects its own ink and a blink does not double the authored squint",()=>{
+test("each expression selects its own rig keys and a blink does not double the authored squint",()=>{
   const p=new Temper(0,{idle:false,gaze:false});
   assert.equal(new Set(portraitKeys).size,15);
   for(const [i,name] of portraitKeys.entries()) {

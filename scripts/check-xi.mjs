@@ -21,7 +21,7 @@ try {
       body:'<canvas width="1724"></canvas><img src="/original.png">'});
     if (path==="/original.png") return route.fulfill({body:pkg.files.get(pkg.manifest.characterBase),contentType:"image/png"});
     if (pkg.manifest.characters.includes(path.slice(1))) return route.fulfill({body:pkg.files.get(path.slice(1)),contentType:"image/png"});
-    if (["/render.js","/motion.js","/poses.gz","/atlas.webp","/shoulders.webp","/faces.webp"].includes(path)) return route.fulfill({path:"lib/xi"+path});
+    if (["/render.js","/motion.js","/poses.gz","/atlas.webp","/shoulders.webp"].includes(path)) return route.fulfill({path:"lib/xi"+path});
     return route.abort();
   });
   await page.goto("http://localhost/");
@@ -208,7 +208,20 @@ try {
       ctx.clearRect(0,0,300,300);
       ctx.drawImage(canvas,730,338,360,360,0,0,300,300);
     }
-    const differences=[];
+    const differences=[], mirror=[],eyeErrors=[];
+    const axis={};
+    function centre(x,y,width,height,match) {
+      const data=ctx.getImageData(x,y,width,height).data;
+      let sumX=0,sumY=0,count=0;
+      for(let i=0;i<data.length;i+=4) {
+        if(!match(data[i],data[i+1],data[i+2])) continue;
+        count++;
+        sumX+=x+((i/4)%width)+.5;
+        sumY+=y+Math.floor(i/(width*4))+.5;
+      }
+      if(!count) throw Error("Missing landmark at "+[x,y]);
+      return [sumX/count,sumY/count].map(n=>+n.toFixed(2));
+    }
     let seam=0, scans=0;
     for(const name of sceneNames) {
       const ref=new Image();
@@ -224,20 +237,43 @@ try {
       for(let i=0;i<150;i++) modelPose.frame(i*1000/60);
       const state=modelPose.frame(2500);
       frontView(state);
-      eyes().forEach(({lines,rgb},i)=>{
-        const [upper,lower]=original[i].lines;
+      const live=eyes();
+      // The source is a three-quarter drawing. A frontal rig should
+      // match its mean height, without reproducing its lateral tilt.
+      const [upper,lower]=original[0].lines.map((v,k)=>(v+original[1].lines[k])/2);
+      live.forEach(({lines,rgb},i)=>{
         let error=0;
         for(let k=0;k<rgb.length;k++) if (k%4!==3) error+=Math.abs(rgb[k]-original[i].rgb[k]);
         const brow=lines[0]-upper, lash=lines[1]-lower;
         differences.push({name,side:i,brow,lash,gap:lash-brow,mae:+(error*4/(3*rgb.length)).toFixed(1)});
       });
+      // Test both sides at mirrored positions. Side glances deliberately
+      // move both pupils in one direction, so compare the lid heights only.
+      const left=rows(82),right=rows(217);
+      mirror.push(Math.abs(left[0]-right[0]),Math.abs(left[1]-right[1]));
+      // Compare the two independent live eye meshes under the same
+      // gaze. Never require a frontal pupil to match a tilted bitmap.
+      if(!state.weights.glance) {
+        const strip=ctx.getImageData(68,108,164,52).data;
+        let error=0;
+        for(let y=0;y<52;y++) for(let x=0;x<39;x++) for(let k=0;k<3;k++) {
+          error+=Math.abs(strip[(y*164+x)*4+k]-strip[(y*164+163-x)*4+k]);
+        }
+        eyeErrors.push(+(error/(52*39*3)).toFixed(2));
+      }
       if(name!=="normal") continue;
+      const pupil=(r,g,b)=>r<65 && g<62 && b<120;
+      axis.left=centre(80,135,16,15,pupil);
+      axis.right=centre(204,135,16,15,pupil);
+      axis.nose=centre(132,157,36,21,(r,g,b)=>r>248 && g>244 && b>240);
+      axis.mouth=centre(108,196,84,45,(r,g,b)=>r-g>55 && r-b>45);
+      axis.chin=centre(131,271,38,10,(r,g,b)=>r>238 && g>205 && b>192);
       for(const drift of [-.7,0,.7]) for(let j=0;j<=10;j++) {
-        Object.assign(state.weights,{blinkL:j/20,blinkR:j/20,lookX1:drift,lookY1:-drift});
+        Object.assign(state.weights,{blinkL:j/20,blinkR:j/20,halfL:j/10,halfR:j/10,lookX1:drift,lookY1:-drift});
         frontView(state);
         // No warm skin pixels sandwiched between the dark upper lash
         // and blue iris, even while the lid is moving or looking down.
-        for(const center of [99,223]) {
+        for(const center of [88,212]) {
           const pixels=ctx.getImageData(center-8,108,16,48).data;
           for(let x=0;x<16;x++) {
             let lash=false, gap=false;
@@ -257,7 +293,8 @@ try {
     }
     const meanRGB=+(differences.reduce((sum,d)=>sum+d.mae,0)/differences.length).toFixed(2);
     const worst=key=>Math.max(...differences.map(d=>Math.abs(d[key])));
-    const facial={meanRGB,seam,scans,brow:worst("brow"),lash:worst("lash"),gap:worst("gap"),mae:worst("mae")};
+    const facial={axis,mirror:Math.max(...mirror),meanRGB,seam,scans,brow:worst("brow"),lash:worst("lash"),gap:worst("gap"),mae:worst("mae"),
+      eyeErrors};
     const pixels=new Uint8Array(360*265*4);
     const sheet=document.createElement("canvas");
     sheet.width=1620;sheet.height=1320;
@@ -340,7 +377,19 @@ try {
   assert.ok(facial.scans>950,"enough lash-to-iris columns to judge continuity");
   assert.equal(facial.seam,0,"no exposed skin between upper lashes and irises");
   assert.ok(facial.gap<=3 && facial.brow<=3 && facial.lash<=2,"original brow and lid placement");
-  assert.ok(facial.mae<20 && facial.meanRGB<11,"original eye shapes and colours");
+  // Keep reporting raw error relative to the artwork. Its off-axis
+  // eye positions are intentionally different from the frontal rig.
+  assert.ok(facial.mae<80 && facial.meanRGB<55,"eye colour drift from the source drawing");
+  assert.ok(facial.eyeErrors.length>=13 && Math.max(...facial.eyeErrors)<20 &&
+    facial.eyeErrors.reduce((n,e)=>n+e,0)/facial.eyeErrors.length<11,
+    "matching left and right eye shapes and colours in front view");
+  assert.ok(facial.mirror<=2,"paired lid and brow heights");
+  const {left,right,nose,mouth,chin}=facial.axis;
+  assert.ok(Math.abs(left[1]-right[1])<1,"level pupils");
+  assert.ok(left[0]<96 && right[0]>204,"preserve interocular distance");
+  for(const x of [(left[0]+right[0])/2,nose[0],mouth[0],chin[0]]) {
+    assert.ok(Math.abs(x-150)<1,"frontal features centred on the chin");
+  }
   assert.equal(stats.holes,0);
   assert.deepEqual(stats.tabs,[0,0]);
   assert.equal(stats.gaps,0);

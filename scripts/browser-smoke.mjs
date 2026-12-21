@@ -175,7 +175,7 @@ async function checkXi(settings, editor, btn) {
   // Simulate a missing atlas during startup. Keep the original visible
   // and allow the user to dismiss the opening normally.
   const failed=page.waitForEvent("console",m=>m.type()==="warning" && m.text().includes("互动头模不可用"));
-  await page.route("**/xi/faces.webp",route=>route.fulfill({status:404,body:"missing"}),{times:1});
+  await page.route("**/xi/atlas.webp",route=>route.fulfill({status:404,body:"missing"}),{times:1});
   await page.reload({waitUntil:"commit"});
   await failed;
   await page.keyboard.press("Escape");
