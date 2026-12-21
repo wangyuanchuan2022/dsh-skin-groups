@@ -18,7 +18,7 @@ try {
   await page.route("**/*",route=>{
     const path=new URL(route.request().url()).pathname;
     if (path==="/") return route.fulfill({contentType:"text/html",
-      body:'<canvas width="1724" height="862"></canvas><img src="/original.png">'});
+      body:'<canvas width="1724" height="962"></canvas><img src="/original.png">'});
     if (path==="/original.png") return route.fulfill({body:pkg.files.get(pkg.manifest.characterBase),contentType:"image/png"});
     if (["/render.js","/motion.js","/poses.gz","/atlas.webp","/shoulders.webp"].includes(path)) return route.fulfill({path:"lib/xi"+path});
     return route.abort();
@@ -71,7 +71,7 @@ try {
     function render(state,label) {
       draw(state);frames++;
       // Below the jaw the hair, nape and shoulders should overlap in every pose.
-      gl.readPixels(706,762-725,360,265,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+      gl.readPixels(706,canvas.height-825,360,265,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
       for(let i=3;i<pixels.length;i+=4) if(pixels[i]<250) {
         holes++;
         first ||= [label,706+((i>>2)%360),724-Math.floor(i/1440),pixels[i]];
