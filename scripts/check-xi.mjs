@@ -24,7 +24,7 @@ try {
     return route.abort();
   });
   await page.goto("http://localhost/");
-  const report=await page.evaluate(async()=>{
+  const report=await page.evaluate(async sceneNames=>{
     const {loadHead,createRenderer,portraitHeight}=await import("/render.js");
     const {Temper}=await import("/motion.js");
     const canvas=document.querySelector("canvas"), image=document.querySelector("img");
@@ -65,16 +65,39 @@ try {
     surface.clearRect(0,0,700,700);
     surface.drawImage(model.atlas,u,v,r-u,b-v,0,0,700,700);
     const ink=(x,y,w,h)=>surface.getImageData(x-560,y-65,w,h).data.filter((a,i)=>i%4===3 && a>128).length;
-    const tips=[ink(580,640,180,94),ink(1060,640,170,94)];
+    const tips=[ink(720,640,122,100),ink(994,640,122,100)];
     const stray=ink(865,580,100,150);
     const view=canvas.cloneNode();
-    const paint=createRenderer(view,image,{...model,meshes:[hair]});
-    const context=view.getContext("webgl2");
     const width=1000, height=900;
     const rgba=new Uint8Array(width*height*4);
     const queue=new Uint32Array(width*height);
     const seen=new Uint8Array(queue.length);
     const neutral=new Temper(0,{gaze:false,idle:false}).frame(0);
+    // Measure the blush independently of the eyelashes, hair and jaw.
+    // The same pointer pressure moves the cheek mesh and blush layer.
+    const blush=createRenderer(view,image,{...model,meshes:model.meshes.filter(m=>m.id===7 || m.id===8)});
+    const context=view.getContext("webgl2");
+    function cheek(pokeR,pokeL) {
+      blush({...neutral,weights:{},roll:0,pokeR,pokeL});
+      const pixels=new Uint8Array(320*120*4);
+      context.readPixels(750,canvas.height-610,320,120,context.RGBA,context.UNSIGNED_BYTE,pixels);
+      const centers=[[0,0,0],[0,0,0]];
+      for (let i=0;i<pixels.length/4;i++) {
+        const alpha=pixels[4*i+3], x=i%320, group=centers[x<160?0:1];
+        group[0]+=x*alpha; group[1]+=(119-Math.floor(i/320))*alpha; group[2]+=alpha;
+      }
+      return centers.map(([x,y,n])=>[x/n,y/n]);
+    }
+    const rest=cheek(0,0);
+    const presses=[cheek(1,0),cheek(0,1)].map(sidesToOffsets);
+    function sidesToOffsets(sides,i) {
+      return sides.map(([x,y],k)=>{
+        const dx=x-rest[k][0], dy=y-rest[k][1];
+        if (!(Math.abs(dx)<.4 && (i===k ? dy>1 && dy<5 : Math.abs(dy)<.1))) throw Error("Unexpected cheek movement "+[i,k,dx,dy]);
+        return +dy.toFixed(2);
+      });
+    }
+    const paint=createRenderer(view,image,{...model,meshes:[hair]});
     let minConnected=1, lowest=0;
     function probe(roll,yaw,pitch) {
       const state={...neutral,roll,drapeRoll:roll,yaw,pitch,weights:{["turn"+yaw+","+pitch]:1}};
@@ -135,15 +158,15 @@ try {
     for(const roll of [-.32,0,.18]) for(const yaw of [-1,0,1]) for(const pitch of [-1,0,1]) {
       probe(roll,yaw,pitch);
     }
-    // Follow real, unmodified motion states as the hair slips off the
-    // shoulder. A static pose test would miss a snap between two good keys.
+    // Track both tips as they settle beside the straps. Static poses
+    // alone would miss a snap between two good keys.
     const returnPose=new Temper(0,{idle:false,gaze:false});
-    let previous=tilt.centers[0], maxStep=0;
+    let previous=tilt.centers, maxStep=0;
     for(let i=0;i<=120;i++) {
       const state=returnPose.frame(i*1000/60);
       if (i<27) continue;
-      const x=measure(state).centers[0];
-      maxStep=Math.max(maxStep,Math.abs(x-previous));
+      const x=measure(state).centers;
+      maxStep=Math.max(maxStep,...x.map((v,k)=>Math.abs(v-previous[k])));
       previous=x;
 
     }
@@ -213,8 +236,17 @@ try {
         measure(state);
       }
     }
-    return {frames,holes,first,tabs,gaps,tips,stray,front,tilt,left,right,minConnected,lowest,maxStep,release,error:gl.getError(),url:sheet.toDataURL()};
-  });
+    const scenes=new Temper(0,{idle:false,gaze:false});
+    let t=2200;
+    for (const [index,name] of sceneNames.entries()) {
+      if (!scenes.setPortrait(name,t)) throw Error("Missing face "+name);
+      for(let j=0;j<30;j++,t+=1000/60) {
+        if(j===9 && index%3===1) { scenes.begin(index%2?"R":"L",0,0,t); scenes.end(); }
+        render(scenes.frame(t),name);
+      }
+    }
+    return {frames,holes,first,tabs,gaps,tips,stray,front,tilt,left,right,minConnected,lowest,maxStep,release,presses,error:gl.getError(),url:sheet.toDataURL()};
+  },pkg.manifest.characters.map(file=>file.slice(4,-4)));
   const {url,...stats}=report;
   if(out)writeFileSync(join(out,"poses.png"),Buffer.from(url.split(",")[1],"base64"));
   console.log(browser.version(),stats);
@@ -229,9 +261,13 @@ try {
   const {front,tilt}=stats;
   assert.ok(Math.abs(front.centers[0]+front.centers[1]-1820)<24,"balanced upright hair");
   assert.ok(Math.abs(front.bottom[0]-front.bottom[1])<18,"tips rest at similar heights");
-  assert.ok(stats.maxStep<=12 && Math.abs(stats.release-front.centers[0])<=2,"smooth return to rest");
-  assert.deepEqual(front.shoulder,[0,0],"both shoulders clear at rest");
-  assert.ok(tilt.shoulder[0]>500 && tilt.shoulder[1]===0,"only the lower lock rests on the shoulder");
+  assert.ok(stats.maxStep<=6 && stats.release.every((x,i)=>Math.abs(x-front.centers[i])<=2),"smooth return to rest");
+  for (const key of [front,tilt,stats.left,stats.right]) {
+    assert.ok(key.shoulder.every(n=>n>500),"both locks stay inside the shoulder line");
+    const [l,r]=key.centers;
+    assert.ok(l>=740 && l<=835 && r>=990 && r<=1095,"tips fall near the neck and straps");
+  }
+  assert.ok(tilt.shoulder[0]>tilt.shoulder[1],"lower lock rests farther onto the shoulder");
   assert.ok(stats.tilt.bottom[0]-stats.front.bottom[0]>22 && stats.front.bottom[1]-stats.tilt.bottom[1]>16,
     "tilt carries the two locks in opposite vertical directions");
   assert.ok(stats.left.bottom[0]>stats.right.bottom[0] && stats.left.bottom[1]<stats.right.bottom[1],

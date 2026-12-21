@@ -198,6 +198,30 @@ test("tapping the same or opposite cheek never resets a closing eyelid",()=>{
   }
 });
 
+test("interrupted faces start at the displayed shape and return to the current scene",()=>{
+  const p=new Temper(0,{idle:false,gaze:false});
+  run(p,0,2100);
+  assert.equal(p.setPortrait("constructor",2100),false);
+  p.setPortrait("shock",2100);
+  const half=run(p,2100,2270);
+  assert.ok(half.weights.iris<1 && half.weights.iris>.52);
+  p.setPortrait("greedy",2270);
+  assert.deepEqual(p.frame(2270).weights,half.weights);
+  const star=run(p,2270,2700);
+  assert.equal(star.weights.star,1);
+  p.perform({expression:"shy",pose:"tilt"},2700);
+  assert.deepEqual(p.frame(2700).weights,star.weights);
+  run(p,2700,2810);
+  p.say("I",580,2810);
+  const speaking=run(p,2810,3060);
+  assert.ok(speaking.weights.I>.98 && speaking.weights.blush>1);
+  p.setPortrait("sleepy",3060);
+  const rest=run(p,3060,5300);
+  assert.equal(rest.weights.star,0);
+  assert.ok(rest.weights.halfL>.85 && rest.weights.halfR>.85 && rest.weights.I===0);
+  assert.equal(mouthShape(rest.weights).height,13);
+});
+
 test("another rough stroke or approach continues the current expression",()=>{
   const p=fresh();
   p.begin("hair",745,180,2000);

@@ -34,6 +34,7 @@ button{color:inherit;background:#162a47;border:1px solid #325073;cursor:pointer;
 button:hover,button:focus-visible{border-color:#79e1ff}button[aria-pressed=true],button:active{color:#06223c;background:#a4e9ff}
 footer{font-size:11px;color:#849ab7}a{color:inherit}
 #acting{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin:8px 0 18px}
+#scene{width:100%;border-radius:9px;color:inherit;background:#162a47;border:1px solid #325073;font:inherit;margin:6px 0 16px;padding:7px}
 #feedback{color:#d5e8fa;margin:6px 0 10px;min-height:42px;line-height:1.5}
 @media(min-width:741px){aside{max-height:100dvh;overflow:auto;padding:24px}}
 @media(max-width:740px){body{display:block}main{height:59dvh}main.full #pair{width:min(100%,30dvh)}#pair{width:min(156%,91dvh)}aside{padding:15px 22px}h1{font-size:22px;display:inline;margin-left:10px}.buttons,p{margin:6px 0 12px}}
@@ -42,6 +43,9 @@ footer{font-size:11px;color:#849ab7}a{color:inherit}
 <aside><small>XI　/　溟月</small><h1>有脾气的汐</h1>
 <p>按住头发慢慢向下摸，或快速来回揉。试试轻戳一侧脸颊，再拉住呆毛松手。</p>
 <div class="buttons"><button id="zoom" aria-pressed="true">近景</button><button id="full" aria-pressed="false">全身</button><button id="again">偏头</button></div>
+<label for="scene"><small>原画表情</small></label>
+<select id="scene">${pkg.manifest.characters.map((file,i)=>'<option value="'+file.slice(4,-4)+'">'+
+  ["常态","闭眼笑","自信","坏笑","星星眼","害羞","慌张","嘟嘴","困惑","震惊","发呆","困倦","嫌弃","惊讶","调侃"][i]+'</option>').join("")}</select>
 <small>试演模型动作</small>
 <div id="acting">
 <button data-cue="smile tilt">微笑偏头</button><button data-cue="delighted nod">笑着点头</button>
@@ -75,6 +79,7 @@ async function start(){
  try{await mount(controller,life,session.signal,fail);status.textContent="本地互动已就绪"}catch(error){if(error.name!=="AbortError")fail(error)}
 }
 $("again").onclick=()=>life.tilt?.();
+$("scene").onchange=e=>life.change?.(image,e.target.value);
 $("acting").onclick=e=>{
  if(!e.target.dataset.cue) return;
  const [expression,pose]=e.target.dataset.cue.split(" ");

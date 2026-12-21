@@ -121,6 +121,21 @@ async function checkXi(settings, editor, btn) {
   await page.mouse.click(...point(800,445));
   await page.waitForTimeout(3500);
   assert.equal(reports.length,1,"disabled touch reporting");
+  const slider=page.getByRole("slider",{name:"立绘档位"}).first();
+  const head=await live.elementHandle();
+  await slider.press("Home");
+  for(let i=1;i<15;i++) {
+    const old=await head.evaluateHandle(el=>el.parentNode.parentNode.portraitBase.portraitExpression);
+    await slider.press("ArrowRight");
+    await page.waitForFunction(prev=>!prev.isConnected,old,{timeout:4500});
+    await old.dispose();
+    assert.equal(await slider.inputValue(),String(i));
+    assert.ok(await head.evaluate(el=>el.isConnected),"keep the WebGL head through expression "+i);
+  }
+  await slider.press("Home");
+  await page.waitForTimeout(500);
+  assert.equal(await page.locator(".dshsg-xi canvas").count(),1);
+  assert.ok(await head.evaluate(el=>el.isConnected));
   console.log("Xi tool, WebGL, inbox round trip and opt-out passed");
 }
 
