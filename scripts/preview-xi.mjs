@@ -42,7 +42,7 @@ footer{font-size:11px;color:#849ab7}a{color:inherit}
 </style>
 <main><div id="pair" style="visibility:hidden"><img id="base" alt="" draggable="false" src="${url(pkg.manifest.characterBase)}"><img id="expression" alt="" draggable="false" src="${url("cha_normal.png")}"></div></main>
 <aside><small>XI　/　溟月</small><h1>有脾气的汐</h1>
-<p>按住头发慢慢向下摸，或快速来回揉。试试轻戳一侧脸颊，再拉住呆毛松手。</p>
+<p>鼠标停在左侧约 5 秒，等她偷看时移到脸旁。再试一次，看看她会怎么躲。</p>
 <div class="buttons"><button id="zoom" aria-pressed="true">近景</button><button id="full" aria-pressed="false">全身</button><button id="again">偏头</button><button id="boot">开场</button></div>
 <label for="scene"><small>原画表情</small></label>
 <select id="scene">${pkg.manifest.characters.map((file,i)=>'<option value="'+file.slice(4,-4)+'">'+
@@ -52,6 +52,9 @@ footer{font-size:11px;color:#849ab7}a{color:inherit}
 <button data-cue="smile tilt">微笑偏头</button><button data-cue="delighted nod">笑着点头</button>
 <button data-cue="surprised lookLeft">惊讶左顾</button><button data-cue="winkLeft lookRight">眨眼右望</button>
 <button data-cue="pout shake">鼓腮摇头</button><button data-cue="neutral upright">恢复自然</button>
+<button data-cue="think">思考</button><button data-cue="read">查阅</button>
+<button data-cue="answer">回答完成</button><button data-cue="correct">认错</button>
+<button data-cue="praise">被夸</button><button data-cue="bright upright">张嘴笑</button>
 </div>
 <small>触摸反馈预览</small>
 <p id="feedback" aria-live="polite">试试摸头或拖尾鳍。这里仅在本地演示，不会发送给模型。</p>
@@ -73,7 +76,7 @@ const controller={layoutImage(){},canTouchPortrait:e=>!!e.target.closest("main")
 }};
 const life={pair,image,idle:true,gaze:true};pair.portraitBase=base;
 if(location.hash==="#boot") {
- (${entrance.installEntrance})(true,${JSON.stringify(entrance.uprightLines)},true);
+ (${entrance.installEntrance})(true,${JSON.stringify(entrance.uprightLines)},true,async()=>({prepareHead}));
  const opening=window.__dshsgEntrance;
  const color=opening?.attach(base,image,()=>{
   controller.entrance?.release?.();
@@ -94,8 +97,9 @@ $("again").onclick=()=>life.tilt?.();
 $("scene").onchange=e=>life.change?.(image,e.target.value);
 $("acting").onclick=e=>{
  if(!e.target.dataset.cue) return;
- const [expression,pose]=e.target.dataset.cue.split(" ");
- life.perform?.({expression,pose,durationMs:1800});
+ const [first,second]=e.target.dataset.cue.split(" ");
+ const pose=second||first;
+ life.perform?.({expression:second?first:undefined,pose,durationMs:pose==="read"?2800:1800});
 };
 for(const mode of ["zoom","full"])$(mode).onclick=()=>{pair.parentElement.classList.toggle("full",mode==="full");for(const key of ["zoom","full"])$(key).setAttribute("aria-pressed",key===mode)};
 $("vowels").onclick=e=>{if(e.target.matches("button"))life.say?.(e.target.textContent,820)};

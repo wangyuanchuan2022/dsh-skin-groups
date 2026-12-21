@@ -9,7 +9,7 @@ const {chromium}=createRequire(import.meta.url)("playwright-core");
 const skin=readSkinPackage(readFileSync("skin/whale-maid-ready-for-duty-current.zip"));
 const keys=portraitKeys.map(name=>{
   const pose=new Temper(0,{idle:false,gaze:false});
-  pose.setPortrait(name,0,true);
+  pose.setPortrait(name==="normal"?"bright":name,0,true);
   const {width,height}=pose.frame(0).weights;
   return {name,width,height};
 });

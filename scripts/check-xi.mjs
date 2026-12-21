@@ -298,7 +298,8 @@ try {
       const lips=()=>ctx.getImageData(110,184,80,64).data;
       const refLips=lips(),refLids=lidProfile();
       const resting=new Temper(0,{idle:false,gaze:false});
-      resting.setPortrait(name,0,true);
+      // The original open smile remains available as bright.
+      resting.setPortrait(name==="normal"?"bright":name,0,true);
       for(let i=0;i<150;i++) resting.frame(i*1000/60);
       frontView(resting.frame(2500));
       for(const [i,lid] of lidProfile().entries()) {
@@ -311,7 +312,7 @@ try {
       const eyesMAE=eyes().reduce((n,e,i)=>n+rgbError(e.rgb,original[i].rgb),0)/2;
       restErrors.push({name,eyes:eyesMAE,lips:rgbError(lips(),refLips)});
       const modelPose=new Temper(0,{idle:false,gaze:false});
-      modelPose.setPortrait(name,0,true);
+      modelPose.setPortrait(name==="normal"?"bright":name,0,true);
       modelPose.perform({pose:"upright",durationMs:5000},0);
       for(let i=0;i<150;i++) modelPose.frame(i*1000/60);
       const state=modelPose.frame(2500);

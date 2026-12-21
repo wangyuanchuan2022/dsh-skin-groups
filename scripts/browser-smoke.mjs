@@ -46,9 +46,16 @@ const model = createServer(async (req, res) => {
     res.end();
     return;
   }
-  send("content_block_start", { index: 0, content_block: { type: "text", text: "" } });
-  send("content_block_delta", { index: 0, delta: { type: "text_delta", text: reply } });
-  send("content_block_stop", { index: 0 });
+  if (xi && requests.length===3) {
+    send("content_block_start",{index:0,content_block:{type:"thinking",thinking:""}});
+    send("content_block_delta",{index:0,delta:{type:"thinking_delta",thinking:"检查一下"}});
+    await new Promise(resolve=>setTimeout(resolve,850));
+    send("content_block_stop",{index:0});
+  }
+  const index = xi && requests.length===3 ? 1 : 0;
+  send("content_block_start", { index, content_block: { type: "text", text: "" } });
+  send("content_block_delta", { index, delta: { type: "text_delta", text: reply } });
+  send("content_block_stop", { index });
   send("message_delta", { delta: { stop_reason: "end_turn" }, usage: { output_tokens: 0 } });
   send("message_stop");
   res.end();
@@ -79,6 +86,12 @@ async function checkXi(settings, editor, btn) {
   const output = JSON.parse(result.content[0].text);
   assert.equal(output.applied, true);
   assert.deepEqual(output.acting, cue);
+  assert.equal(await live.getAttribute("data-action"),"tilt");
+  const schema=requests[0].tools.find(t=>t.name==="switch_scene").input_schema.properties;
+  for(const key of ["think","read","answer","correct","praise"]) assert.ok(schema.pose.enum.includes(key));
+  assert.ok(schema.expression.enum.includes("bright"));
+  assert.ok(await page.locator(".dshsg-tail-anchor").first().evaluate(el=>
+    getComputedStyle(el).maskImage==="none" && el.querySelector('clipPath[id$="body-clip"] path').getAttribute("d").startsWith("M0 758H1724")));
   await page.waitForTimeout(3950);
   const box = await live.boundingBox();
   const point = (x,y) => [box.x+x/1724*box.width,box.y+(y+100)/962*box.height];
@@ -106,8 +119,15 @@ async function checkXi(settings, editor, btn) {
   assert.equal(reports.length, 1);
   assert.deepEqual(reports[0].actions, {cheekLeft:1,cheekRight:1,tuftLeft:1,stroke:1,finLeft:1});
   assert.equal(requests.length, 2, "touches must not wake the model");
+  const actions=[];
+  await page.exposeFunction("rememberCue",value=>actions.push(value));
+  await live.evaluate(canvas=>new MutationObserver(()=>window.rememberCue(canvas.dataset.action || ""))
+    .observe(canvas,{attributes:true,attributeFilter:["data-action"]}));
   await send("刚刚的互动是什么");
   await page.waitForTimeout(2400);
+  console.log("Automatic cues",actions);
+  assert.ok(actions.includes("think"));
+  assert.equal(actions.filter(a=>a==="answer").length,1);
   const content = requests[2].messages.at(-1).content;
   assert.ok(content.some(item => item.text?.includes("戳左脸×1、戳右脸×1、向左拉呆毛×1、顺毛轻抚×1、向左拉尾鳍×1")));
   await btn("账号菜单").click();
@@ -151,9 +171,51 @@ async function checkXi(settings, editor, btn) {
   await selectFrame("Home",0);
   assert.equal(await page.locator(".dshsg-xi canvas").count(),1);
   assert.ok(await head.evaluate(el=>el.isConnected));
+  // Playwright forces foreground focus in most headless builds. Use the
+  // native visibility events when available and also exercise hidden-only
+  // lifecycle changes in builds that keep every tab visible.
+  const before=await head.evaluateHandle(el=>el.getContext("webgl2"));
+  const assets=[];
+  const watch=req=>{if(/\/xi\/(atlas|lips|poses|shoulders)\./.test(req.url())) assets.push(req.url());};
+  page.on("request",watch);
+  const other=await page.context().newPage();
+  await page.bringToFront();
+  await page.evaluate(()=>{
+    window.visibilityLog=[];
+    document.addEventListener("visibilitychange",()=>window.visibilityLog.push(document.visibilityState));
+  });
+  let native=true;
+  for (const delay of [90,560,180,1050]) {
+    await other.bringToFront();
+    await other.waitForTimeout(60);
+    if (!await page.evaluate(()=>document.hidden)) {
+      native=false;
+      await page.evaluate(()=>{
+        Object.defineProperty(document,"hidden",{configurable:true,value:true});
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+    }
+    await other.waitForTimeout(delay);
+    assert.ok(await head.evaluate(el=>el.isConnected && el.parentNode.parentNode.portraitBase.style.mask &&
+      el.parentNode.parentNode.style.animationPlayState==="paused"));
+    await page.bringToFront();
+    if (!native) await page.evaluate(()=>{
+      delete document.hidden;
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await page.waitForTimeout(160);
+    assert.ok(await head.evaluate((el,gl)=>el.isConnected && el===document.querySelector(".dshsg-xi canvas") &&
+      el.getContext("webgl2")===gl && !gl.isContextLost() && el.parentNode.parentNode.portraitBase.style.mask &&
+      !el.parentNode.parentNode.style.animationPlayState,before));
+  }
+  await other.close();
+  page.off("request",watch);
+  assert.equal(assets.length,0);
+  if (native) assert.deepEqual(await page.evaluate(()=>window.visibilityLog),Array(4).fill(["hidden","visible"]).flat());
+  console.log("Tab resume ×4, retained head and no texture reloads",native?"native":"simulated visibility");
   // An unrelated original PNG must never dissolve into the animated head.
   // Verify node identity across both normal landing and early dismissal.
-  for (const skip of [false,true]) {
+  for (const skip of (native ? [false,true,"tab"] : [false,true])) {
     await page.reload({waitUntil:"commit"});
     const opening=page.locator(".dshsg-entrance");
     const actor=opening.locator('[data-xi="ready"] > canvas');
@@ -168,7 +230,14 @@ async function checkXi(settings, editor, btn) {
     });
     assert.ok(strokes.includes("M910 569C897 564 867 554 846 541Q811 519 795 486"));
     assert.deepEqual(strokes.slice(-2).map(d=>d.match(/M\d+ \d+/)[0]),["M530 462","M1321 520"]);
-    if(skip) await page.keyboard.press("Escape");
+    if(skip==="tab") {
+      const tab=await page.context().newPage();
+      await tab.bringToFront();
+      await tab.waitForTimeout(320);
+      assert.ok(await page.evaluate(()=>document.hidden));
+      await page.bringToFront();
+      await tab.close();
+    } else if(skip) await page.keyboard.press("Escape");
     else if (process.env.SCREENSHOTS) {
       await page.waitForFunction(el=>parseFloat(getComputedStyle(el.parentNode).opacity)>.96,animated);
       await screenshot("xi-reveal",page);
@@ -179,6 +248,12 @@ async function checkXi(settings, editor, btn) {
     assert.ok(await animated.evaluate(el=>el===document.querySelector(".dshsg-xi canvas")));
     if(!skip) {await checkStrokes(page,strokes);await screenshot("xi-landed",page);}
   }
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await live.waitFor({state:"detached"});
+  assert.ok(await page.locator(".dshsg-backdrop__portrait-pair.is-front").first().evaluate(pair=>
+    !pair.portraitBase.style.mask && !pair.portraitBase.portraitExpression.style.mask));
+  await page.emulateMedia({reducedMotion:"no-preference"});
+  await live.waitFor();
   // Simulate a missing atlas during startup. Keep the original visible
   // and allow the user to dismiss the opening normally.
   const failed=page.waitForEvent("console",m=>m.type()==="warning" && m.text().includes("互动头模不可用"));
@@ -298,7 +373,8 @@ try {
   });
   browser = await chromium.launch({ channel: "chrome", headless: true });
   console.log("DSH", version, "Chrome", browser.version());
-  page = await browser.newPage({ locale: "zh-CN", colorScheme: "dark", viewport: { width: xi ? 2330 : 1800, height: 960 } });
+  const context = await browser.newContext({ locale: "zh-CN", colorScheme: "dark", viewport: { width: xi ? 2330 : 1800, height: 960 } });
+  page = await context.newPage();
   const errors = [], previews = [];
   page.setDefaultTimeout(30000);
   page.on("pageerror", error => { console.error(error.message); errors.push(error.message); });

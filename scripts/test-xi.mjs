@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { HeadpatReports, ABNORMAL_HEADPAT_GROUP } from "../lib/headpat-reports.js";
+import { AutoSceneActivity } from "../lib/auto-scene.js";
 import { touchAction } from "../lib/xi/live.js";
 import { Temper, Spring, hitZone, actingCue, portraitKeys } from "../lib/xi/motion.js";
 import { unpackHead, mouthShape } from "../lib/xi/render.js";
@@ -12,6 +13,26 @@ const run = (pose,start,end) => {
   for(let t=start;t<end;t+=16) pose.frame(t);
   return pose.frame(end);
 };
+
+
+test("only a completed final attempt with emitted text can trigger the answer cue",()=>{
+  for (const reason of ["completed","aborted","error","interrupted","max-tokens","blocked"]) {
+    const track=new AutoSceneActivity(()=>{});
+    const event=(type,extra={})=>track.event("a",{type,data:{turn:2,step:1,...extra}});
+    const start=attemptId=>track.stream("a",{type:"start",turn:2,step:1,attemptId});
+    const text=(attemptId,value)=>track.stream("a",{type:"chunk",attemptId,chunk:{type:"text-delta",text:value}});
+    event("turn/start");event("step/start");
+    start("first");text("first","discarded");
+    start("retry");text("first","stale");text("retry","   ");
+    assert.equal(track.get("a").answered,false);
+    text("retry","private text");
+    assert.equal(track.snapshot("a").answered,false);
+    assert.equal(track.snapshot("b"),null);
+    event("step/end");event("turn/end",{reason:{kind:reason}});
+    assert.equal(track.snapshot("a").answered,reason==="completed");
+    assert.ok(!JSON.stringify(track.get("a")).includes("private"));
+  }
+});
 
 test("a stationary pointer starts upright and never yields a non-finite pose", () => {
   for (const idle of [true,false]) for (const gaze of [true,false]) {
@@ -30,7 +51,11 @@ test("the opening is upright and a stationary pointer does not introduce a const
   const p=fresh();
   p.setPortrait("normal",0,true);
   assert.equal(p.frame(0).roll,0);
-  assert.ok(mouthShape(p.frame(0).weights).height>30);
+  assert.equal(mouthShape(p.frame(0).weights).height,0);
+  const original=fresh();
+  original.setPortrait("bright",0,true);
+  assert.ok(mouthShape(original.frame(0).weights).height>30);
+  assert.equal(original.frame(0).weights.lip0,1);
   for(let t=0;t<2000;t+=16) {
     const state=p.frame(t);
     assert.ok(Math.max(Math.abs(state.roll),Math.abs(state.drapeRoll))<.017);
@@ -57,9 +82,10 @@ test("the painted gaze offset never reverses pointer tracking",()=>{
     const time=dir<0?500:1500;
     p.aim(dir,0,time);
     const {weights}=run(p,time,time+290);
-    assert.equal(weights.artLook,offset);
-    assert.ok(weights["lookX"+dir]>0);
+    assert.ok(weights.artLook<.1);
+    assert.ok(weights["lookX"+dir]>.98);
   }
+  assert.ok(Math.abs(run(p,1790,6000).weights.artLook-offset)<.001);
 });
 
 test("tilt-aware hit regions and unilateral cheek compression", () => {
@@ -286,7 +312,7 @@ test("each expression selects its own rig keys and a blink does not double the a
     assert.ok(p.setPortrait(name,at));
     const w=run(p,at,at+475).weights;
     assert.equal(w["eye"+i],1);
-    assert.equal(w["lip"+i],1);
+    assert.equal(w["lip"+(name==="normal"?2:i)],1);
     assert.equal(w.blinkL+w.blinkR,0);
     assert.equal(w.browMotion,0);
   }
@@ -396,6 +422,56 @@ test("a complete gesture gets one screen-relative label, cancellation gets none"
   assert.equal(touchAction({zone:"R",path:2}),"cheekLeft");
   assert.equal(touchAction({zone:"fin",path:29,x:1160,lastX:1189}),"finRight");
   assert.equal(touchAction({zone:"tuft",path:48,x:703,lastX:660}),"tuftLeft");
+});
+
+
+test("a peek leads with the eyes, notices an approaching pointer and remembers a second catch",()=>{
+  const p=fresh();
+  for (const start of [0,8000,43000]) {
+    p.aim(-1,.3,start);
+    const early=run(p,start,start+5220);
+    assert.ok(early.weights["lookX-1"]>.85 && Math.abs(early.yaw)<.025);
+    assert.ok(run(p,start+5220,start+5830).yaw<-.25);
+    p.aim(-.45,.1,start+5840);
+    run(p,start+5840,start+5990);
+    p.aim(0,0,start+6000,null,true);
+    const caught=run(p,start+6000,start+6450);
+    assert.ok(caught.weights.lookX1>.85);
+    assert.equal(p.catches,start===8000?2:1);
+    if(start===8000) assert.ok(caught.weights.blinkL>.98 && caught.weights.blush>1.6);
+    else assert.ok(caught.weights.blush<1);
+    assert.ok(run(p,start+6450,start+7990).weights.blush<.01);
+  }
+  for (const opts of [{idle:false,gaze:true},{idle:true,gaze:false}]){
+    const still=new Temper(0,opts);
+    still.aim(-1,0,0);
+    run(still,0,5700);
+    still.aim(0,0,5800,null,true);
+    assert.equal(still.catches,0);
+  }
+});
+
+test("performance cues yield to a sustained gesture without cancelling or extending them",()=>{
+  for(const key of ["think","read","answer","correct","praise"]){
+    const p=new Temper(0,{idle:false,gaze:true});
+    assert.ok(p.perform({pose:key,durationMs:2800},0));
+    const a=run(p,0,500),b=run(p,500,850);
+    if(key==="think") assert.ok(a.pitch>.2 && a.weights.lookY1>.3);
+    if(key==="read") assert.ok(a.weights["lookX-1"]>.3 && b.weights.lookX1>.25);
+    if(key==="answer") assert.ok(a.weights.lip0>.95 && a.pitch<-.2);
+    if(key==="correct") assert.ok(a.weights.eye8>.95 && b.pitch<0);
+    if(key==="praise") assert.ok(a.weights.blush>1.5 && a.weights.earLift>.7 && a.bend>20);
+    p.begin("tuft",500,50,850);
+    const held=run(p,850,1660);
+    assert.ok(held.weights.eye0>.99 && held.weights.earLift<.01);
+    p.end();
+    const resumed=run(p,1660,2160);
+    assert.equal(p.action.pose,key);
+    if(key==="praise") assert.ok(resumed.weights.blush>1.5);
+    const end=run(p,2160,3050);
+    assert.equal(p.action,null);
+    assert.equal(mouthShape(end.weights).height,0);
+  }
 });
 
 test("one touch reaches only the bound inbox, with strict vocabulary and retry deduplication",()=>{
