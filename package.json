@@ -62,6 +62,7 @@
     "lib/store.js",
     "lib/tokens.js",
     "lib/zip.js",
+    "lib/xi/",
     "scripts/validate-skin.mjs"
   ],
   "dsh": {

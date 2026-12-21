@@ -8,6 +8,7 @@
 | [icon.png](icon.png) | 参照本皮肤鲸鱼女仆立绘重绘的插件图标剪影，并非原作原图。 |
 | [开场线稿](lib/entrance.cjs) 中的 `entranceLines` | 依照示例皮肤立绘手工描绘的 SVG 路径。开场在原画上叠加描线、光带、粒子和眼部动作。 |
 | [分层立绘](scripts/export-portrait.mjs) 及其预览 | 沿用示例皮肤原画纹理，以 SVG 裁切身体、尾鳍和表情部件，叠加鳍尖摆动、眼神跟随及开场描线。 |
+| [汐的头模图集](lib/xi/atlas.webp)、[动作网格](lib/xi/poses.gz) 和 [衔接发束](lib/xi/render.js) 中的造型 | 沿用上述鲸鱼女仆的原型和配色，借助图像生成重绘头部，分层、校准并重新绑定。使用 [EasyVtuberLive2D](https://github.com/yuyuyzl/EasyVtuberLive2D/tree/15f60358a878a5ebeaee89d645e5e307fd337067) 和 [THA4](https://github.com/pkhungurn/talking-head-anime-4-demo) 辅助制作，THA4 权重采用 CC BY-NC 4.0。插件不含这些权重或 Cubism Core。 |
 
 - 形象二创：[ZipZipPipe](https://space.bilibili.com/4168597)。
 - 原型：[上善无形](https://space.bilibili.com/4456176) 的原创角色「溟月」。
