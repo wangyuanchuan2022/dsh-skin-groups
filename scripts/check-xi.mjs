@@ -18,16 +18,17 @@ try {
   await page.route("**/*",route=>{
     const path=new URL(route.request().url()).pathname;
     if (path==="/") return route.fulfill({contentType:"text/html",
-      body:'<canvas width="1724" height="962"></canvas><img src="/original.png">'});
+      body:'<canvas width="1724"></canvas><img src="/original.png">'});
     if (path==="/original.png") return route.fulfill({body:pkg.files.get(pkg.manifest.characterBase),contentType:"image/png"});
     if (["/render.js","/motion.js","/poses.gz","/atlas.webp","/shoulders.webp"].includes(path)) return route.fulfill({path:"lib/xi"+path});
     return route.abort();
   });
   await page.goto("http://localhost/");
   const report=await page.evaluate(async()=>{
-    const {loadHead,createRenderer}=await import("/render.js");
+    const {loadHead,createRenderer,portraitHeight}=await import("/render.js");
     const {Temper}=await import("/motion.js");
     const canvas=document.querySelector("canvas"), image=document.querySelector("img");
+    canvas.height=portraitHeight;
     const model=await loadHead();
     const atlas=document.createElement("canvas");
     atlas.width=model.atlas.width; atlas.height=model.atlas.height;
@@ -58,6 +59,58 @@ try {
     const ink=(x,y,w,h)=>surface.getImageData(x-600,y-330,w,h).data.filter((a,i)=>i%4===3 && a>128).length;
     const tips=[ink(755,660,105,70),ink(987,660,130,70)];
     const stray=ink(865,580,100,150);
+    // A fully opaque neckline says nothing about whether the hanging
+    // locks actually move with the head. Render the real mesh in isolation,
+    // with red on the upper 55 rows of each lock and blue on its length.
+    const marker=document.createElement("canvas");
+    marker.width=model.layers.width; marker.height=model.layers.height;
+    const brush=marker.getContext("2d");
+    brush.drawImage(model.layers,0,0);
+    brush.globalCompositeOperation="source-atop";
+    brush.fillStyle="red"; brush.fillRect(0,860,600,55);
+    brush.fillStyle="blue"; brush.fillRect(0,915,600,365);
+    const bangs=model.meshes.find(m=>m.id===31);
+    const face=model.meshes.find(m=>m.id===6);
+    function isolate(meshes) {
+      const view=canvas.cloneNode();
+      const paint=createRenderer(view,image,{...model,meshes,layers:marker});
+      const context=view.getContext("webgl2");
+      const pixels=new Uint8Array(800*720*4);
+      return state=>{
+        paint(state);
+        context.readPixels(500,0,800,720,context.RGBA,context.UNSIGNED_BYTE,pixels);
+        if(context.getError()) throw Error("Failed to read hair coverage");
+        return pixels;
+      };
+    }
+    const crown=isolate([bangs]);
+    const curls=isolate([{...face,opacity:0,deltas:{}},{...bangs,opacity:0}]);
+    const neutral=new Temper(0,{gaze:false,idle:false}).frame(0);
+    let minOverlap=1, lowest=0;
+    function probe(roll,yaw,pitch) {
+      const state={...neutral,roll,yaw,pitch,weights:{["turn"+yaw+","+pitch]:1}};
+      const hair=crown(state), lock=curls(state);
+      const roots=[0,0], covered=[0,0], bottom=[0,0];
+      for(let i=0;i<lock.length;i+=4) {
+        if(lock[i+3]<128) continue;
+        const side=(i/4)%800<400?0:1;
+        if(lock[i]>lock[i+2]) {
+          roots[side]++;
+          if(hair[i+3]>=128) covered[side]++;
+        } else if (!bottom[side]) bottom[side]=canvas.height-101-Math.floor(i/3200);
+      }
+      for(const side of [0,1]) {
+        if (roots[side]<400 || !bottom[side]) throw Error("Missing shoulder curl");
+        minOverlap=Math.min(minOverlap,covered[side]/roots[side]);
+        lowest=Math.max(lowest,bottom[side]);
+      }
+      return bottom;
+    }
+    const front=probe(0,0,0), tilt=probe(-.314,0,0);
+    const left=probe(0,-1,0), right=probe(0,1,0);
+    for(const roll of [-.32,0,.18]) for(const yaw of [-1,0,1]) for(const pitch of [-1,0,1]) {
+      probe(roll,yaw,pitch);
+    }
     const draw=createRenderer(canvas,image,model);
     model.close();
     const gl=canvas.getContext("webgl2");
@@ -108,7 +161,7 @@ try {
         render(state,[roll,yaw,pitch,key]);
       }
     }
-    return {frames,holes,first,tabs,gaps,tips,stray,error:gl.getError(),url:sheet.toDataURL()};
+    return {frames,holes,first,tabs,gaps,tips,stray,front,tilt,left,right,minOverlap,lowest,error:gl.getError(),url:sheet.toDataURL()};
   });
   const {url,...stats}=report;
   if(out)writeFileSync(join(out,"poses.png"),Buffer.from(url.split(",")[1],"base64"));
@@ -120,4 +173,10 @@ try {
   assert.equal(stats.gaps,0);
   assert.ok(stats.tips.every(n=>n>500));
   assert.equal(stats.stray,0);
+  assert.ok(stats.minOverlap>.95,"both roots should be tucked into the moving crown");
+  assert.ok(stats.tilt[0]-stats.front[0]>22 && stats.front[1]-stats.tilt[1]>16,
+    "tilt carries the two locks in opposite vertical directions");
+  assert.ok(stats.left[0]>stats.right[0] && stats.left[1]<stats.right[1],
+    "the shoulder ends follow yaw even with the neck held upright");
+  assert.ok(stats.lowest<850,"no clipping at the lower edge");
 } finally { await browser.close(); }
