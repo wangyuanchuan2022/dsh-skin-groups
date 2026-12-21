@@ -21,6 +21,30 @@
 
 开发时可用浏览器回归测试所需的 Chrome 和 `playwright-core` 运行 `node scripts/export-portrait.mjs mingyue.svg`。可追加表情文件名，例如 `cha_smile.png`。导出的 SVG 以原始 PNG 为纹理，用裁切路径拆分身体、尾鳍、脸、双眼和嘴，内含默认隐藏的描线层。导出前会按原始尺寸逐像素比对合成结果。此文件用于分层创作，皮肤 ZIP 继续使用原始素材。
 
+## 有脾气的汐
+
+选择「鲸鱼女仆·随时待命」，将表情切到常态，打开 **设置 → 皮肤组 → 立绘互动 → 有脾气的汐**。此项默认关闭，开启后才加载本地头模。原画以偏头姿势出现，随后缓缓回正。用鼠标在立绘可见的空白区域操作。
+
+| 手势 | 反应 |
+| --- | --- |
+| 按住头发慢慢向下抚摸 | 闭眼微笑，向手指方向轻靠 |
+| 快速左右揉头 | 发丝甩动，皱眉。短时间内再次靠近时会防备 |
+| 戳一侧脸颊 | 局部轻微内收，同侧眯眼 |
+| 拖动呆毛或左右拖动尾鳍 | 随手势弯曲，松手后回弹。尾鳍需开启「尾鳍互动」 |
+| 连续戳弄后停下来 | 鼓腮、移开视线，暂时停止回应，随后偷看指针并恢复 |
+
+触摸状态只保留在当前头模实例中。轻点头发沿用摸头计数，拖动不会重复计数。其他表情继续使用皮肤包原画。系统开启「减少动态效果」、隐藏角色或切到后台时暂停。加载失败或浏览器不支持 WebGL 2 时恢复原画。
+
+可在设置里试 A、I、U、E、O 五个口型。宿主也可以按语音时间点发送本地事件。新口型会接替当前口型，持续时间限制为 60–2500 毫秒。插件不录音、不做语音识别。
+
+```js
+window.dispatchEvent(new CustomEvent("dshsg:viseme", {
+  detail: { vowel: "O", duration: 320 }
+}));
+```
+
+开发者安装 Chrome 和 `playwright-core` 后，可用 `node scripts/check-xi.mjs <输出目录>` 渲染并检查肩颈覆盖，用 `node scripts/preview-xi.mjs <输出目录>` 生成离线互动页。两个脚本都需要仓库中的示例皮肤。只有要重新烘焙头模时才需要自备合法的 Web Core 和校准过的常规版 MingyueHead 模型。运行 `node scripts/bake-xi.mjs <模型目录> <core.min.js>` 后再次运行浏览器检查。分层和遮挡设计参考 [LangCore 的拆件说明](https://github.com/Misakago/langcore-live2d-studio/tree/main/scripts/nb3-batch-split)。
+
 ## 安装
 
 当前验证目标：**DeepSeek Harness 0.3.0-rc.3**。使用 DSH CLI 安装需要在 PATH 上提供 pnpm。不需要 npm 发布或额外构建权限，仓库包含可直接加载的 JavaScript。

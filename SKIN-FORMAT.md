@@ -274,7 +274,7 @@ v2未知顶层字段拒绝导入；自定义元数据放在 `extensions` 对象�
 | --- | --- |
 | layout | flipped布尔值 |
 | portrait、portraitFlipped | scale 0.2–2；offsetX／offsetY ±400整数px |
-| portraitTiming | fadeMs 为 0–60000 的整数毫秒，entrance（开机动画）、gaze（目光跟随）、tail（尾鳍互动）和 idle（待机动画）为可选布尔值 |
+| portraitTiming | fadeMs 为 0–60000 的整数毫秒，entrance（开机动画）、gaze（目光跟随）、tail（尾鳍互动）、idle（待机动画）和 live（有脾气的汐）为可选布尔值 |
 | chatPortraitMask | enabled 布尔；threshold（渐变宽度）和 opacity（立绘保留不透明度）为 0–100 的整数百分比；默认关闭 |
 | chatTextPlate | enabled 布尔；color 为 #RRGGBB；opacity 为 0–100 的整数百分比；默认关闭 |
 | background | light／dark为合法0-based背景索引，alpha 0–100，enabled布尔值 |
@@ -282,7 +282,9 @@ v2未知顶层字段拒绝导入；自定义元数据放在 `extensions` 对象�
 | blur、blurFlipped | amount 0–100 |
 | sceneRules | 原有自动规则数组；文件须属于表情集，条件及阈值不得重复 |
 
-立绘互动的四个开关默认开启，仅适配示例组 `whale-maid-ready-for-duty` 的 1724 × 3105 分层素材。开场使用客户端内置 SVG 路径，不从 ZIP 执行脚本或加载动画。日常表情会在开场睁眼，其他表情保留原画。尾鳍跟随鼠标掠过与点击进行摆动，只有同时打开 tail 和 idle 才有待机摆尾。
+entrance、gaze、tail、idle 默认开启，仅适配示例组 `whale-maid-ready-for-duty` 的 1724 × 3105 分层素材。开场使用客户端内置 SVG 路径，不从 ZIP 执行脚本或加载动画。日常表情会在开场睁眼，其他表情保留原画。尾鳍跟随鼠标掠过与点击进行摆动，只有同时打开 tail 和 idle 才有待机摆尾。
+
+live 默认关闭。开启后在 `cha_Base.png` 和 `cha_normal.png` 上加载插件自带的动态头模，支持五元音和局部触摸。切到其他差分时恢复原图。ZIP 仅保存这个布尔设置，不提供运行时代码、模型路径或外部资源地址。
 
 正常／反转分别保存构图，背景选择和Alpha共用。反转构图未声明时沿用对称与+200px回退。
 作者可显式声明增强规则，由现有自动切换开关控制；未安装工具对应的规则不触发。

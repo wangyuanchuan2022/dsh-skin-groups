@@ -1,0 +1,90 @@
+// Standalone Chrome regression for the same ES modules loaded by the client.
+// Supply playwright-core in the developer environment. No network or user profile.
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { readSkinPackage } from "../lib/store.js";
+
+const { chromium }=createRequire(import.meta.url)("playwright-core");
+const out=process.argv[2];
+if (out) mkdirSync(out,{recursive:true});
+const pkg=readSkinPackage(readFileSync("skin/whale-maid-ready-for-duty-current.zip"));
+const browser=await chromium.launch({channel:"chrome",headless:true});
+try {
+  const page=await browser.newPage({viewport:{width:1280,height:900}});
+  const errors=[];
+  page.on("pageerror",e=>errors.push(e.message));
+  await page.route("**/*",route=>{
+    const path=new URL(route.request().url()).pathname;
+    if (path==="/") return route.fulfill({contentType:"text/html",
+      body:'<canvas width="1724" height="862"></canvas><img src="/original.png">'});
+    if (path==="/original.png") return route.fulfill({body:pkg.files.get(pkg.manifest.characterBase),contentType:"image/png"});
+    if (["/render.js","/motion.js","/poses.gz","/atlas.webp"].includes(path)) return route.fulfill({path:"lib/xi"+path});
+    return route.abort();
+  });
+  await page.goto("http://localhost/");
+  const report=await page.evaluate(async()=>{
+    const {loadHead,createRenderer}=await import("/render.js");
+    const {Temper}=await import("/motion.js");
+    const canvas=document.querySelector("canvas"), image=document.querySelector("img");
+    const model=await loadHead();
+    const draw=createRenderer(canvas,image,model);
+    model.atlas.close();
+    const gl=canvas.getContext("webgl2");
+    const pixels=new Uint8Array(360*265*4);
+    const sheet=document.createElement("canvas");
+    sheet.width=1620;sheet.height=1320;
+    const c=sheet.getContext("2d");
+    c.fillStyle="#182d50"; c.fillRect(0,0,sheet.width,sheet.height);
+    const pose=new Temper(0,{gaze:true,idle:true});
+    let frames=0, holes=0, first;
+    function render(state,label) {
+      draw(state);frames++;
+      // Below the jaw the hair, nape and shoulders should overlap in every pose.
+      gl.readPixels(706,762-725,360,265,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+      for(let i=3;i<pixels.length;i+=4) if(pixels[i]<250) {
+        holes++;
+        first ||= [label,706+((i>>2)%360),724-Math.floor(i/1440),pixels[i]];
+      }
+    }
+    function cell(index) {
+      c.drawImage(canvas,416,54,972,792,540*(index%3),440*Math.floor(index/3),540,440);
+    }
+    const keys=[0,925,1900,2750,3525,4490,5275,6300,7375];
+    for(let now=0;now<=7650;now+=5) {
+      if (now===1950) pose.aim(1,.95,now);
+      if (now===2680) pose.say("A",330,now);
+      if (now===3130) pose.aim(-1,-.9,now);
+      if (now===3370) pose.say("I",330,now);
+      if (now===3910) pose.aim(.84,-1,now);
+      if (now===4350) pose.say("U",330,now);
+      if (now===4625) pose.aim(-.86,1,now);
+      if (now===5100) pose.say("E",330,now);
+      if (now===5410) pose.aim(0,0,now);
+      if (now===6030) pose.say("O",470,now);
+      if (now===6810) pose.begin("hair",760,211,now);
+      if (now>=6830 && now<=7370 && now%20===0)pose.move(760,211+(now-6810)*.24,now);
+      const state=pose.frame(now);
+      const index=keys.indexOf(now);
+      if (index>=0 || now%50===0) render(state,now);
+      if(index>=0) cell(index);
+    }
+    for(const roll of [-.32,-.16,0,.18]) for(const yaw of [-1,0,1]) for(const pitch of [-1,0,1]) {
+      const state=pose.frame(7670);
+      Object.assign(state,{roll,yaw,pitch});
+      for(const key of ["A","I","U","E","O","shutR","frown"]) {
+        state.weights={["turn"+yaw+","+pitch]:1,[key]:1};
+        state.tuftX=yaw*180;state.tuftY=pitch*95;state.puff=key==="frown"?1:0;
+        render(state,[roll,yaw,pitch,key]);
+      }
+    }
+    return {frames,holes,first,error:gl.getError(),url:sheet.toDataURL()};
+  });
+  const {url,...stats}=report;
+  if(out)writeFileSync(join(out,"poses.png"),Buffer.from(url.split(",")[1],"base64"));
+  console.log(browser.version(),stats);
+  assert.deepEqual(errors,[]);
+  assert.equal(stats.error,0);
+  assert.equal(stats.holes,0);
+} finally { await browser.close(); }
