@@ -50,15 +50,13 @@ const $=s=>document.getElementById(s), pair=$("pair"), base=$("base"), image=$("
 const controller={layoutImage(){},canTouchPortrait:e=>!!e.target.closest("main"),portraitClicks:{hit(){}}};
 const life={pair,image,idle:true,gaze:true};pair.portraitBase=base;
 await Promise.all([base.decode(),image.decode()]);
-let session;
 async function start(){
- session?.abort();controller.tail?.stop();
- session=new AbortController();
+ const session=new AbortController();
  controller.tail=animateTail(controller,base,true);
  const fail=error=>{session.abort();status.textContent="已恢复原画 · "+error.message;console.error(error)};
  try{await mount(controller,life,session.signal,fail);status.textContent="本地互动已就绪"}catch(error){if(error.name!=="AbortError")fail(error)}
 }
-$("again").onclick=start;
+$("again").onclick=()=>life.tilt?.();
 for(const mode of ["zoom","full"])$(mode).onclick=()=>{pair.parentElement.classList.toggle("full",mode==="full");for(const key of ["zoom","full"])$(key).setAttribute("aria-pressed",key===mode)};
 $("vowels").onclick=e=>{if(e.target.matches("button"))life.say?.(e.target.textContent,820)};
 start();

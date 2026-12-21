@@ -58,6 +58,18 @@ try {
       if (left+tw+6 > size) { left = 6; top += row+12; row = 0; }
       if (top+th+6 > size) throw Error("Atlas overflow " + id + " " + top);
       ctx.drawImage(src, x,y,w,h, left,top,tw,th);
+      if (id === 2 || id === 3) {
+        // These flat root tabs were drawn for the static cutout. They travel
+        // across the side hair under yaw. Trim them in rest space before mipmapping.
+        const tile=ctx.getImageData(left,top,tw,th);
+        for(let j=0;j<th;j++) for(let i=0;i<tw;i++) {
+          const u=i*w/tw+(id===2?165:1139), v=j*h/th+(id===2?650:637);
+          const distance=id===2 ? 421+.34*Math.max(0,v-786)-u :
+            u-1188+.15*(v-764)-.32*Math.max(0,710-v);
+          tile.data[4*(j*tw+i)+3]*=Math.min(1,Math.max(0,distance/13));
+        }
+        ctx.putImageData(tile,left,top);
+      }
       if (id === 31) {
         // Follow each lock's tangent across the old painted eyebrows. Blend
         // both sides in premultiplied colour, including its tapered alpha edge.

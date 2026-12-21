@@ -146,3 +146,18 @@ test("the same articulation at 30, 60 or 144 Hz gives the same aperture", () => 
   });
   assert.ok(Math.max(...heights)-Math.min(...heights)<.001);
 });
+
+test("tilt starts from the current roll even on repeated clicks during the return", () => {
+  const pose=new Temper(0,{idle:false,gaze:false});
+  let last=pose.frame(0).roll, velocity=0;
+  for(let i=1;i<=405;i++) {
+    const t=i*1000/60;
+    if ([132,201].includes(i)) pose.tilt(t);
+    const state=pose.frame(t), step=state.roll-last;
+    assert.ok(Math.abs(step)<.016 && Math.abs(step-velocity)<.002);
+    if(i===180 || i===249) assert.ok(state.roll<-.285);
+    if(i===191) assert.ok(state.weights.shutL>.9);
+    last=state.roll; velocity=step;
+  }
+  assert.ok(Math.abs(last)<.0001);
+});
