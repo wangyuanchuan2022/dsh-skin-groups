@@ -25,7 +25,7 @@
 
 选择「鲸鱼女仆·随时待命」，打开 **设置 → 皮肤组 → 立绘互动 → 有脾气的汐**。此项默认关闭，开启后才加载本地头模。原画以偏头姿势出现，随后缓缓回正。用鼠标在立绘可见的空白区域操作。
 
-原皮肤的 15 档表情都可以互动。拖动输入框旁的立绘滑条或触发自动换档时，头模会从当前表情过渡到下一档。眼睑、眉毛、瞳孔、脸颊、鼻尖和嘴角一起变化，正在播放的口型和头发摆动会继续。互动表情按原画分别调校，关闭互动可查看原始 PNG 差分。
+原皮肤的 15 档表情都可以互动。拖动输入框旁的立绘滑条或触发自动换档时，头模会从当前表情过渡到下一档。眼睑、虹膜、鼻尖和嘴型取自原画，左右眉毛分别按原画描绘。切换时眼神先动，嘴角随后跟上，正在播放的口型和头发摆动会继续。同时打开开机动画时，显色、睁眼和回正共用一个互动头模。关闭互动可查看原始 PNG 差分。
 
 | 手势 | 反应 |
 | --- | --- |
@@ -69,7 +69,7 @@ window.dispatchEvent(new CustomEvent("dshsg:viseme", {
 
 开发者安装 Chrome 和 `playwright-core` 后，可用 `node scripts/check-xi.mjs <输出目录>` 检查肩颈覆盖、隐藏前发后的底图、前发连通性和回正轨迹，用 `node scripts/preview-xi.mjs <输出目录>` 生成离线互动页。两个脚本都需要仓库中的示例皮肤。只有要重新烘焙头模时才需要自备合法的 Web Core 和校准过的常规版 MingyueHead 模型。运行 `node scripts/bake-xi.mjs <模型目录> <core.min.js> <front.png>` 后再次运行浏览器检查。`front.png` 是包含刘海、鬓发和两侧长发的正方形透明原稿，覆盖原画坐标 (560, 65) 到 (1260, 765)。分层和遮挡设计参考 [LangCore 的拆件说明](https://github.com/Misakago/langcore-live2d-studio/tree/main/scripts/nb3-batch-split)。
 
-插件已经包含 `lib/xi/shoulders.webp`。要重新打包肩颈图集，在仓库根目录运行 `node scripts/pack-xi-layers.mjs <分层素材目录>`。目录中需要后发 `back.png` 和颈肩服装 `body.png`。两张图共用 10∶7 画幅，对齐原画左上角 (600, 330) 到右下角 (1200, 750)。高分辨率素材单独交付。
+插件已包含五官和肩颈图集。开发时可使用 Chrome 和 `playwright-core` 运行 `node scripts/pack-xi-faces.mjs`，从仓库内的鲸鱼女仆皮肤重新打包五官，再用 `node scripts/check-xi.mjs` 核对眉眼和动作。要重新打包肩颈图集，在仓库根目录运行 `node scripts/pack-xi-layers.mjs <分层素材目录>`。目录中需要后发 `back.png` 和颈肩服装 `body.png`。两张图共用 10∶7 画幅，对齐原画左上角 (600, 330) 到右下角 (1200, 750)。高分辨率素材单独交付。
 
 ## 安装
 

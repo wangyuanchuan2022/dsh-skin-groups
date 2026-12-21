@@ -20,7 +20,8 @@ try {
     if (path==="/") return route.fulfill({contentType:"text/html",
       body:'<canvas width="1724"></canvas><img src="/original.png">'});
     if (path==="/original.png") return route.fulfill({body:pkg.files.get(pkg.manifest.characterBase),contentType:"image/png"});
-    if (["/render.js","/motion.js","/poses.gz","/atlas.webp","/shoulders.webp"].includes(path)) return route.fulfill({path:"lib/xi"+path});
+    if (pkg.manifest.characters.includes(path.slice(1))) return route.fulfill({body:pkg.files.get(path.slice(1)),contentType:"image/png"});
+    if (["/render.js","/motion.js","/poses.gz","/atlas.webp","/shoulders.webp","/faces.webp"].includes(path)) return route.fulfill({path:"lib/xi"+path});
     return route.abort();
   });
   await page.goto("http://localhost/");
@@ -174,6 +175,89 @@ try {
     const draw=createRenderer(canvas,image,model);
     model.close();
     const gl=canvas.getContext("webgl2");
+    // Register the actual PNG and the animated head to the same 300px
+    // face. Measure brow height and lash position separately, so moving
+    // both together cannot accidentally pass a spacing check.
+    const crop=document.createElement("canvas");
+    crop.width=crop.height=300;
+    const ctx=crop.getContext("2d",{willReadFrequently:true});
+    function rows(x) {
+      const data=ctx.getImageData(x-2,0,5,160).data;
+      // Detect the first solid run of lash ink. The darkest row may
+      // instead be a pupil or a highlight reflecting its surroundings.
+      const avg=(y,c=0)=>{
+        let sum=0;
+        for(let n=0;n<5;n++) sum+=data[20*y+4*n+c];
+        return sum/5;
+      };
+      let lash=100;
+      while(lash<140 && !(avg(lash,1)<86 && avg(lash+1,1)<86 && avg(lash+4,1)<86 && avg(lash,2)<132)) lash++;
+      let best=-Infinity,brow=0;
+      for(let y=54;y<Math.min(112,lash-9);y++) {
+        const contrast=Math.min(avg(y-6),avg(y+6))-avg(y);
+        const score=contrast+.4*(avg(y,2)-avg(y));
+        if (score>best) {best=score;brow=y;}
+      }
+      return [brow,lash];
+    }
+    function eyes(){
+      return [80,211].map(x=>({lines:rows(x),rgb:ctx.getImageData(x-4,108,39,52).data}));
+    }
+    function frontView(state) {
+      draw(state);
+      ctx.clearRect(0,0,300,300);
+      ctx.drawImage(canvas,730,338,360,360,0,0,300,300);
+    }
+    const differences=[];
+    let seam=0, scans=0;
+    for(const name of sceneNames) {
+      const ref=new Image();
+      ref.src="/cha_"+name+".png";
+      await ref.decode();
+      ctx.clearRect(0,0,300,300);
+      ctx.save(); ctx.translate(135,178);ctx.rotate(.314);ctx.scale(.82,.82);
+      ctx.drawImage(ref,-842,-465);ctx.restore();
+      const original=eyes();
+      const modelPose=new Temper(0,{idle:false,gaze:false});
+      modelPose.setPortrait(name,0,true);
+      modelPose.perform({pose:"upright",durationMs:5000},0);
+      for(let i=0;i<150;i++) modelPose.frame(i*1000/60);
+      const state=modelPose.frame(2500);
+      frontView(state);
+      eyes().forEach(({lines,rgb},i)=>{
+        const [upper,lower]=original[i].lines;
+        let error=0;
+        for(let k=0;k<rgb.length;k++) if (k%4!==3) error+=Math.abs(rgb[k]-original[i].rgb[k]);
+        const brow=lines[0]-upper, lash=lines[1]-lower;
+        differences.push({name,side:i,brow,lash,gap:lash-brow,mae:+(error*4/(3*rgb.length)).toFixed(1)});
+      });
+      if(name!=="normal") continue;
+      for(const drift of [-.7,0,.7]) for(let j=0;j<=10;j++) {
+        Object.assign(state.weights,{blinkL:j/20,blinkR:j/20,lookX1:drift,lookY1:-drift});
+        frontView(state);
+        // No warm skin pixels sandwiched between the dark upper lash
+        // and blue iris, even while the lid is moving or looking down.
+        for(const center of [99,223]) {
+          const pixels=ctx.getImageData(center-8,108,16,48).data;
+          for(let x=0;x<16;x++) {
+            let lash=false, gap=false;
+            for(let y=0;y<48;y++) {
+              const k=4*(y*16+x), r=pixels[k], g=pixels[k+1], b=pixels[k+2];
+              if (r<95 && g<80 && b<115) lash=true;
+              if (lash && r>195 && r-g>13 && r-b>15) gap=true;
+              if (lash && b-r>60 && b>140) {
+                scans++;
+                if (gap) seam++;
+                break;
+              }
+            }
+          }
+        }
+      }
+    }
+    const meanRGB=+(differences.reduce((sum,d)=>sum+d.mae,0)/differences.length).toFixed(2);
+    const worst=key=>Math.max(...differences.map(d=>Math.abs(d[key])));
+    const facial={meanRGB,seam,scans,brow:worst("brow"),lash:worst("lash"),gap:worst("gap"),mae:worst("mae")};
     const pixels=new Uint8Array(360*265*4);
     const sheet=document.createElement("canvas");
     sheet.width=1620;sheet.height=1320;
@@ -245,13 +329,18 @@ try {
         render(scenes.frame(t),name);
       }
     }
-    return {frames,holes,first,tabs,gaps,tips,stray,front,tilt,left,right,minConnected,lowest,maxStep,release,presses,error:gl.getError(),url:sheet.toDataURL()};
+    return {facial,frames,holes,first,tabs,gaps,tips,stray,front,tilt,left,right,minConnected,lowest,maxStep,release,presses,error:gl.getError(),url:sheet.toDataURL()};
   },pkg.manifest.characters.map(file=>file.slice(4,-4)));
   const {url,...stats}=report;
   if(out)writeFileSync(join(out,"poses.png"),Buffer.from(url.split(",")[1],"base64"));
   console.log(browser.version(),stats);
   assert.deepEqual(errors,[]);
   assert.equal(stats.error,0);
+  const {facial}=stats;
+  assert.ok(facial.scans>950,"enough lash-to-iris columns to judge continuity");
+  assert.equal(facial.seam,0,"no exposed skin between upper lashes and irises");
+  assert.ok(facial.gap<=3 && facial.brow<=3 && facial.lash<=2,"original brow and lid placement");
+  assert.ok(facial.mae<20 && facial.meanRGB<11,"original eye shapes and colours");
   assert.equal(stats.holes,0);
   assert.deepEqual(stats.tabs,[0,0]);
   assert.equal(stats.gaps,0);

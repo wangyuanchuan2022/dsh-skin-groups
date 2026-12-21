@@ -15,7 +15,7 @@ const url = name => "data:image/png;base64,"+pkg.files.get(name).toString("base6
 const modules = ["motion","render","live"].map(name => read("lib/xi/"+name+".js")
   .replace(/^import .*$/gm,"").replace(/^export /gm,"")
   .replace("new URL(file,import.meta.url)", "resources[file]")).join("\n");
-const resources = Object.fromEntries(["atlas.webp","shoulders.webp","poses.gz"].map(name=>[name,"data:"+
+const resources = Object.fromEntries(["atlas.webp","shoulders.webp","faces.webp","poses.gz"].map(name=>[name,"data:"+
   (name.endsWith("webp")?"image/webp":"application/gzip")+";base64,"+readFileSync("lib/xi/"+name).toString("base64")]));
 writeFileSync(join(to,"index.html"),`<!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>汐 · 鲸鱼女仆</title>

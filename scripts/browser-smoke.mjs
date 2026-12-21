@@ -151,6 +151,38 @@ async function checkXi(settings, editor, btn) {
   await selectFrame("Home",0);
   assert.equal(await page.locator(".dshsg-xi canvas").count(),1);
   assert.ok(await head.evaluate(el=>el.isConnected));
+  // An unrelated original PNG must never dissolve into the animated head.
+  // Verify node identity across both normal landing and early dismissal.
+  for (const skip of [false,true]) {
+    await page.reload({waitUntil:"commit"});
+    const opening=page.locator(".dshsg-entrance");
+    const actor=opening.locator('[data-xi="ready"] > canvas');
+    await actor.waitFor({state:"attached",timeout:8500});
+    const animated=await actor.elementHandle();
+    assert.ok(await animated.evaluate(el=>!!el.getContext("webgl2") &&
+      [...el.parentNode.querySelectorAll("img")].every(copy=>!!copy.style.mask)));
+    if(skip) await page.keyboard.press("Escape");
+    else if (process.env.SCREENSHOTS) {
+      await page.waitForFunction(el=>parseFloat(getComputedStyle(el.parentNode).opacity)>.96,animated);
+      await screenshot("xi-reveal",page);
+    }
+    await opening.waitFor({state:"detached",timeout:8000});
+    await live.waitFor();
+    assert.equal(await page.locator(".dshsg-xi canvas").count(),1);
+    assert.ok(await animated.evaluate(el=>el===document.querySelector(".dshsg-xi canvas")));
+    if(!skip) await screenshot("xi-landed",page);
+  }
+  // Simulate a missing atlas during startup. Keep the original visible
+  // and allow the user to dismiss the opening normally.
+  const failed=page.waitForEvent("console",m=>m.type()==="warning" && m.text().includes("互动头模不可用"));
+  await page.route("**/xi/faces.webp",route=>route.fulfill({status:404,body:"missing"}),{times:1});
+  await page.reload({waitUntil:"commit"});
+  await failed;
+  await page.keyboard.press("Escape");
+  await page.locator(".dshsg-entrance").waitFor({state:"detached"});
+  assert.equal(await page.locator(".dshsg-xi").count(),0);
+  assert.ok(await page.locator(".dshsg-backdrop__portrait-pair.is-front").first().evaluate(pair=>
+    !!pair.portraitBase?.naturalWidth && !pair.portraitBase.style.mask && !pair.portraitBase.portraitExpression.style.mask));
   console.log("Xi tool, WebGL, inbox round trip and opt-out passed");
 }
 

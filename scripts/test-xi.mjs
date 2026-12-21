@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { HeadpatReports, ABNORMAL_HEADPAT_GROUP } from "../lib/headpat-reports.js";
 import { touchAction } from "../lib/xi/live.js";
-import { Temper, Spring, hitZone, actingCue } from "../lib/xi/motion.js";
+import { Temper, Spring, hitZone, actingCue, portraitKeys } from "../lib/xi/motion.js";
 import { unpackHead, mouthShape } from "../lib/xi/render.js";
 
 const fresh = () => new Temper(0, {idle:true,gaze:true});
@@ -240,6 +240,33 @@ test("portrait eyes lead the mouth and brief cues preserve distinctive expressio
   const aside=run(p,3100,3700).weights;
   assert.ok(aside.glance<-.8 && aside.blush>1 && aside.slant>0);
   assert.equal(run(p,3700,4550).weights.daze,1);
+});
+
+test("each original expression selects its own ink and a blink does not double the authored squint",()=>{
+  const p=new Temper(0,{idle:false,gaze:false});
+  assert.equal(new Set(portraitKeys).size,15);
+  for(const [i,name] of portraitKeys.entries()) {
+    const at=2400+i*600;
+    assert.ok(p.setPortrait(name,at));
+    const w=run(p,at,at+475).weights;
+    assert.equal(w["eye"+i],1);
+    assert.equal(w["lip"+i],1);
+    assert.equal(w.blinkL+w.blinkR,0);
+    assert.equal(w.browMotion,0);
+  }
+  p.setPortrait("smile",12000);
+  const current=run(p,12000,12100).weights;
+  assert.ok(current.eye1>current.lip1 && current.lip1>0);
+  p.setPortrait("shock",12100);
+  assert.deepEqual(p.frame(12100).weights,current);
+  const mid=p.frame(12200).weights;
+  for (const channel of ["eye","lip"]) {
+    const sum=portraitKeys.reduce((n,_,i)=>n+(mid[channel+i]||0),0);
+    assert.ok(Math.abs(1-sum)<1e-6);
+  }
+  p.begin("R",0,0,12500);
+  const pressed=run(p,12500,12620).weights;
+  assert.ok(pressed.blinkR>.95 && pressed.blinkL<.1 && pressed.eye9===1);
 });
 
 test("another rough stroke or approach continues the current expression",()=>{
