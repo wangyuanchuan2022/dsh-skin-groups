@@ -49,6 +49,7 @@ footer{font-size:11px;color:#849ab7}a{color:inherit}
   ["常态","闭眼笑","自信","坏笑","星星眼","害羞","慌张","嘟嘴","困惑","震惊","发呆","困倦","嫌弃","惊讶","调侃"][i]+'</option>').join("")}</select>
 <small>试演模型动作</small>
 <div id="acting">
+<button data-cue="winkLeft upright">左侧单眼笑</button><button data-cue="winkRight upright">右侧单眼笑</button>
 <button data-cue="smile tilt">微笑偏头</button><button data-cue="delighted nod">笑着点头</button>
 <button data-cue="surprised lookLeft">惊讶左顾</button><button data-cue="winkLeft lookRight">眨眼右望</button>
 <button data-cue="pout shake">鼓腮摇头</button><button data-cue="neutral upright">恢复自然</button>

@@ -1,5 +1,5 @@
-// Build 15 material keys for a single deformable lip surface. Work directly
-// from the licensed cha_*.png layers. No rendered head or skin is included.
+// Build the shared facial ink texture directly from the licensed cha_*.png
+// layers. The last row holds the smile lash, irises and nose highlight.
 import { createRequire } from "node:module";
 import { readFileSync, writeFileSync } from "node:fs";
 import { readSkinPackage } from "../lib/store.js";
@@ -25,7 +25,7 @@ try {
   await page.goto("http://localhost/");
   const bytes=await page.evaluate(async keys=>{
     const sheet=document.querySelector("canvas"),tile=document.createElement("canvas");
-    sheet.width=5*112; sheet.height=3*96;
+    sheet.width=5*112; sheet.height=3*96+112;
     tile.width=112; tile.height=96;
     const dst=sheet.getContext("2d"),ctx=tile.getContext("2d",{willReadFrequently:true});
     // X of the mouth centre, upper and lower bounds in the registered
@@ -40,6 +40,55 @@ try {
       image.src="cha_"+name+".png";
       await image.decode();
       if(image.width!==1724 || image.height!==3105) throw Error(name);
+      if(name==="smile") {
+        // The right lash is unobstructed by the bangs. Work in the same
+        // levelled 300 px coordinates as the lip landmarks, mirrored once.
+        const lash=document.createElement("canvas");
+        lash.width=192; lash.height=112;
+        const g=lash.getContext("2d");
+        g.scale(2,2); g.translate(-24,-108);
+        g.clip(new Path2D("M35 147L39 135L49 136L51 126L68 117H95L111 126L109 133L116 147L98 149L68 144L50 158L39 155Z"));
+        g.translate(165,178); g.scale(-.82,.82); g.rotate(.314);
+        g.drawImage(image,-842,-465);
+        const strokes=g.getImageData(0,0,192,112), pixels=strokes.data;
+        // Remove the peach paper, including antialiased pixels between
+        // lashes. Keep the thin vermilion eyelid crease as a separate mark.
+        for(let j=0;j<pixels.length;j+=4) {
+          const a=Math.min(1,Math.max(0,(217-pixels[j+1])/70));
+          pixels[j+3]*=a;
+          if(a>0 && a<1) for(let k=0;k<3;k++)
+            pixels[j+k]=([255,217,209][k]*(a-1)+pixels[j+k])/a;
+        }
+        dst.putImageData(strokes,0,288);
+      }
+      if(name==="normal") {
+        // The nose mark sits off axis on the tilted drawing. Register
+        // its highlight to the bridge, retaining the small red pen stroke.
+        dst.save();
+        dst.beginPath(); dst.rect(388,320,48,48); dst.clip();
+        dst.translate(412,344);dst.scale(2,2);dst.translate(135-141,178-165.5);
+        dst.rotate(.314);dst.scale(.82,.82);dst.drawImage(image,-842,-465);
+        dst.restore();
+      }
+      if(name==="normal" || name==="greedy") {
+        // The source pupils are partially covered. Keep only the visible
+        // interior and blend into the complete moving iris at the edges.
+        const star=name==="greedy", x=star?288:192;
+        dst.save();
+        dst.beginPath(); dst.rect(x,296,96,96); dst.clip();
+        dst.translate(x+48,344); dst.scale(2,2);
+        dst.translate(135-(star?219.5:222.5),178-(star?138:139.5));
+        dst.rotate(.314); dst.scale(.82,.82); dst.drawImage(image,-842,-465);
+        dst.restore();
+        const tile=dst.getImageData(x,296,96,96);
+        for(let j=0;j<tile.data.length;j+=4) {
+          const u=((j/4)%96-47.5)/2, v=(Math.floor(j/384)-47.5)/2;
+          const rim=1-Math.hypot(u/19.8,v/23);
+          const top=star ? v+18-.021*u*u : v+16-.031*u*u-.22*u;
+          tile.data[j+3]*=Math.max(0,Math.min(1,5*rim,top/3,(16-v)/3));
+        }
+        dst.putImageData(tile,x,296);
+      }
       const [cx,a,b]=landmarks[i];
       // Normalize each mouth to the same UV square so a change of
       // expression moves the corners and the paint together.

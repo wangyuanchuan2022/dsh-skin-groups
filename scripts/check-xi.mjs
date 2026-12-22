@@ -271,7 +271,7 @@ try {
       for(let i=0;i<a.length;i++) if(i%4!==3) sum+=Math.abs(a[i]-b[i]);
       return sum*4/(3*a.length);
     }
-    const axis={};
+    const axis={},winkTests=[];
     function centre(x,y,width,height,match) {
       const data=ctx.getImageData(x,y,width,height).data;
       let sumX=0,sumY=0,count=0;
@@ -311,6 +311,32 @@ try {
       }
       const eyesMAE=eyes().reduce((n,e,i)=>n+rgbError(e.rgb,original[i].rgb),0)/2;
       restErrors.push({name,eyes:eyesMAE,lips:rgbError(lips(),refLips)});
+      if(name==="smile") {
+        // Check the actual composited ink. A blink weight alone cannot
+        // detect a missing crease, transparent lashes or a fading pupil.
+        const patches=()=>[58,186].map(x=>ctx.getImageData(x,114,56,43).data);
+        const closed=patches();
+        const normal=new Temper(0,{idle:false,gaze:false});
+        normal.setPortrait("normal",0,true);
+        frontView(normal.frame(0));
+        const opened=patches();
+        for(const [side,expression] of ["winkLeft","winkRight"].entries()) {
+          const model=new Temper(0,{idle:false,gaze:false});
+          model.perform({expression},0);
+          for(let t=0;t<280;t+=10) model.frame(t);
+          frontView(model.frame(280));
+          const live=patches();
+          let crease=0,blue=0;
+          for(let j=0;j<live[side].length;j+=4) {
+            const [r,g,b]=live[side].subarray(j,j+3);
+            if(j<56*11*4 && r-g>50 && r-b>50 && r>180) crease++;
+            if(b-r>65 && b>150) blue++;
+          }
+          winkTests.push({expression,crease,blue,
+            closed:+rgbError(live[side],closed[side]).toFixed(2),
+            open:+rgbError(live[1-side],opened[1-side]).toFixed(2)});
+        }
+      }
       const modelPose=new Temper(0,{idle:false,gaze:false});
       modelPose.setPortrait(name==="normal"?"bright":name,0,true);
       modelPose.perform({pose:"upright",durationMs:5000},0);
@@ -375,7 +401,7 @@ try {
     const natural={count:restErrors.length,eyes:average("eyes"),lips:average("lips")};
     const contours=Object.fromEntries(Object.entries(shapeErrors).map(([key,errors])=>
       [key,{samples:errors.length,mae:+(errors.reduce((a,b)=>a+b,0)/errors.length).toFixed(2)}]));
-    const facial={contours,natural,axis,mirror:Math.max(...mirror),meanRGB,seam,scans,brow:worst("brow"),lash:worst("lash"),gap:worst("gap"),mae:worst("mae"),
+    const facial={contours,natural,axis,winkTests,mirror:Math.max(...mirror),meanRGB,seam,scans,brow:worst("brow"),lash:worst("lash"),gap:worst("gap"),mae:worst("mae"),
       eyeErrors};
     const pixels=new Uint8Array(360*265*4);
     const sheet=document.createElement("canvas");
@@ -452,7 +478,7 @@ try {
   },pkg.manifest.characters.map(file=>file.slice(4,-4)));
   const {url,...stats}=report;
   if(out)writeFileSync(join(out,"poses.png"),Buffer.from(url.split(",")[1],"base64"));
-  console.log(browser.version(),stats,stats.facial.contours);
+  console.log(browser.version(),stats,stats.facial.contours,stats.facial.axis,stats.facial.winkTests);
   assert.deepEqual(errors,[]);
   assert.equal(stats.error,0);
   const {facial}=stats;
@@ -462,6 +488,11 @@ try {
   assert.ok(upper.mae<2 && lower.mae<3,"lid curvature and corner height");
   // The previous rig scored 56.62 / 10.03 on these registered RGB patches.
   assert.ok(facial.natural.eyes<45 && facial.natural.lips<8,"resting expression drift");
+  assert.equal(facial.winkTests.length,2);
+  for(const wink of facial.winkTests) {
+    assert.ok(wink.crease>25 && wink.blue===0,"missing eyelid crease or visible iris in "+wink.expression);
+    assert.ok(wink.closed<5 && wink.open<5,"wink must match smile and normal eye materials");
+  }
   assert.ok(facial.scans>950,"enough lash-to-iris columns to judge continuity");
   assert.equal(facial.seam,0,"no exposed skin between upper lashes and irises");
   assert.ok(facial.gap<=3 && facial.brow<=3 && facial.lash<=2,"original brow and lid placement");
