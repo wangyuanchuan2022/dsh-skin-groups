@@ -4,8 +4,9 @@ import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { HeadpatReports, ABNORMAL_HEADPAT_GROUP } from "../lib/headpat-reports.js";
 import { AutoSceneActivity } from "../lib/auto-scene.js";
+import { automaticChoice } from "../lib/scene.js";
 import { touchAction } from "../lib/xi/live.js";
-import { Temper, Spring, hitZone, actingCue, portraitKeys } from "../lib/xi/motion.js";
+import { Temper, Spring, hitZone, actingCue, portraitKeys, workPortrait } from "../lib/xi/motion.js";
 import { unpackHead, mouthShape } from "../lib/xi/render.js";
 
 const fresh = () => new Temper(0, {idle:true,gaze:true});
@@ -14,6 +15,91 @@ const run = (pose,start,end) => {
   return pose.frame(end);
 };
 
+test("work reactions count failed steps, exclude self calls and ignore stale or duplicate results",()=>{
+  let now=0;
+  const tracker=new AutoSceneActivity(()=>{},()=>now);
+  const event=(type,step,extra={})=>tracker.event("a",{type,data:{turn:1,step,...extra}});
+  const call=(step,callId,name="read")=>event("tool/call",step,{callId,name});
+  const result=(step,toolCallId,isError)=>event("tool/result",step,
+    {message:{toolCallId,isError,content:"private output"}});
+  const snapshot=()=>tracker.snapshot("a");
+  event("turn/start",0);
+  event("step/start",1);
+  call(1,"x","switch_scene"); result(1,"x",true);
+  call(1,"y"); result(0,"y",true); result(1,"y",false); result(1,"y",true);
+  event("step/end",1);
+  assert.equal(snapshot().reaction,null);
+  assert.equal(snapshot().progressAt,0);
+  for(const [i,kind] of ["setback","retry","stuck","recovered"].entries()) {
+    const step=i+2;
+    now+=6000;
+    event("step/start",step);
+    call(step,"a"); call(step,"b"); call(step,"c");
+    result(step,"a",i<3); result(step,"b",i<3); result(step,"c",false);
+    event("step/end",step); event("step/end",step);
+    assert.equal(snapshot().reaction.kind,kind);
+    assert.equal(snapshot().progressAt,now);
+    assert.equal(tracker.snapshot("b"),null);
+    assert.ok(!JSON.stringify(tracker.get("a")).includes("private"));
+    assert.equal(tracker.get("a").pending.size,0);
+  }
+  now+=4200;
+  assert.equal(snapshot().reaction,null);
+  event("step/start",6); call(6,"a"); result(6,"a",true); event("step/end",6);
+  const failedAt=now;
+  for (const [step,count] of [[7,2],[8,129]]) {
+    now+=5000;
+    event("step/start",step);
+    for(let i=0;i<count;i++) call(step,"call"+i);
+    for(let i=0;i<count-1;i++) result(step,"call"+i,false);
+    event("step/end",step);
+    assert.equal(snapshot().reaction,null);
+    assert.equal(snapshot().progressAt,failedAt,"an incomplete batch cannot confirm recovery");
+  }
+  event("turn/end",8,{reason:{kind:"completed"}});
+  event("step/start",9);
+  assert.equal(snapshot().running,false);
+});
+
+test("work faces follow stable phases, quiet time, and real progress instead of cycling by timer",()=>{
+  const group={characters:portraitKeys.map(k=>"cha_"+k+".png"),frameCount:15};
+  const rules=[{trigger:"working",file:"cha_smile.png"},{trigger:"thinking",file:"cha_sleepy.png"},
+    {trigger:"timeout",seconds:60,file:"cha_sleepy.png"},{trigger:"tool",tool:"ask_user_question",file:"cha_puzzled.png"}];
+  const a={turn:1,startedAt:0,running:true,thinking:false,tools:[]};
+  let prev;
+  const choose=(now,patch={})=>{
+    Object.assign(a,patch);
+    const choice=automaticChoice(group,rules,a,a.running,now);
+    prev=workPortrait(group,choice,a,"A"+a.turn,now,prev);
+    return portraitKeys[prev?.frame??choice.frame];
+  };
+  assert.equal(choose(0),"confident");
+  assert.equal(choose(5000,{tools:[{name:"read"}]}),"confident");
+  assert.equal(prev.deadline,5850);
+  assert.equal(choose(5065,{tools:[],progressAt:5065}),"confident");
+  assert.equal(choose(5900,{thinking:true}),"confident");
+  assert.equal(choose(6750),"puzzled");
+  assert.equal(choose(20065),"buffering");
+  assert.equal(choose(27000,{tools:[{name:"read"}],thinking:false}),"buffering");
+  assert.equal(choose(27850),"normal");
+  assert.equal(choose(80000,{tools:[],progressAt:80000}),"confident");
+  assert.equal(choose(140000),"buffering");
+  assert.equal(choose(200000),"sleepy");
+  for(const [i,[kind,name]] of [["setback","surprised"],["retry","pouting"],["stuck","intense_disgust"],["recovered","greedy"]].entries()){
+    const now=205000+5000*i;
+    assert.equal(choose(now,{progressAt:now,reaction:{kind,until:now+4200}}),name);
+  }
+  assert.equal(choose(220010,{tools:[{name:"ask_user_question"}]}),"puzzled");
+  assert.equal(prev,null);
+  assert.equal(choose(220020,{tools:[],running:false}),"normal");
+  assert.equal(prev,null);
+  const choice={role:"working",frame:1};
+  a.running=true;
+  assert.equal(workPortrait({...group,sceneScript:[]},choice,a,"A",0),null);
+  assert.equal(workPortrait(group,{...choice,scripted:true},a,"A",0),null);
+  assert.equal(workPortrait(group,{...choice,frame:6},a,"A",0),null);
+  assert.equal(workPortrait(group,choice,a,"",0),null);
+});
 
 test("only a completed final attempt with emitted text can trigger the answer cue",()=>{
   for (const reason of ["completed","aborted","error","interrupted","max-tokens","blocked"]) {
@@ -517,6 +603,17 @@ function gesture(p,zone,t,steps=[],hold=70){
 }
 const smoothStroke=[[805,254,120],[810,308,142],[815,350,96]];
 const ruffle=[[950,224,47],[788,224,48]];
+
+test("a background scene change lets a touch finish, but a manual selection takes over",()=>{
+  const p=fresh();
+  assert.equal(gesture(p,"R",0),"startled");
+  assert.ok(p.setPortrait("confident",110,false,"system"));
+  run(p,110,350);
+  assert.equal(p.reply.key,"startled");
+  assert.ok(p.setPortrait("puzzled",350,false,"manual"));
+  run(p,350,550);
+  assert.equal(p.reply,null);
+});
 
 test("the same cheek distinguishes surprise, play, irritation, attention and affection",()=>{
   const p=fresh();

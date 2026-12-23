@@ -68,6 +68,19 @@ test("live portrait is opt-in per skin and survives export", t => {
   assert.throws(() => skins.patchSettings("a",{portraitTiming:{touchFeedback:"false"}}),{code:"invalid-package-config"});
 });
 
+test("task expression opt-out persists and explicit empty rules take priority until reset", t => {
+  const { state, skins, file } = fixture(t);
+  assert.deepEqual(state.get().customSceneRules, []);
+  state.patch({ enabled: false, sceneRules: { a: [] }, portraitTiming: { a: { live: true, workFaces: false } } });
+  const saved = new StateStore(file).attachSkins(skins);
+  assert.deepEqual(saved.customSceneRules, ["a"]);
+  assert.deepEqual(saved.portraitTiming.a, { live: true, workFaces: false });
+  assert.equal(Object.hasOwn(JSON.parse(readFileSync(file)), "customSceneRules"), false);
+  assert.equal(readSkinPackage(skins.exportPackage("a")).settings.overrides.portraitTiming.workFaces, false);
+  assert.throws(() => skins.patchSettings("a", { portraitTiming: { workFaces: "no" } }), { code: "invalid-package-config" });
+  assert.deepEqual(state.patch({ sceneRules: { a: null } }).customSceneRules, []);
+});
+
 test("entrance opt-out survives export and other portrait changes", t => {
   const { state, skins, file } = fixture(t);
   state.patch({ portraitTiming: { a: { entrance: false, tail: false } } });
