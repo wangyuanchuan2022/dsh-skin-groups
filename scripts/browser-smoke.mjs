@@ -27,6 +27,12 @@ const screenshot = async (name, target) => {
 const reply = "这是本地回归测试的会话回复。";
 const xi = process.argv.includes("--xi");
 const requests = [];
+let resumeTurn;
+// Hold the local stream at a known point until Chrome has painted the face.
+const waitForPortrait = () => new Promise(resolve => {
+  const timeout = setTimeout(resolve, 12000);
+  resumeTurn = () => { clearTimeout(timeout); resolve(); };
+});
 const cue = {expression:"delighted",pose:"tilt",durationMs:4400};
 const model = createServer(async (req, res) => {
   if (!req.url.endsWith("/messages")) { res.writeHead(404).end(); return; }
@@ -37,22 +43,28 @@ const model = createServer(async (req, res) => {
   send("message_start", { message: { id: "msg_fixture", role: "assistant", type: "message",
     content: [], model: JSON.parse(body).model, usage: { input_tokens: 0, output_tokens: 0 } } });
   const data = JSON.parse(body);
-  if (xi && data.tools?.some(t => t.name === "switch_scene") && requests.push(data) === 1) {
-    send("content_block_start",{index:0,content_block:{type:"tool_use",id:"toolu_fixture",name:"switch_scene",input:{}}});
-    send("content_block_delta",{index:0,delta:{type:"input_json_delta",partial_json:JSON.stringify(cue)}});
+  const step = xi && data.tools?.some(t => t.name === "switch_scene") ? requests.push(data) : 0;
+  if (step===5 || step===6) await waitForPortrait();
+  if (step===1 || step===4 || step===5) {
+    const name=step===1?"switch_scene":"read";
+    const input=step===1?cue:{file_path:join(home,"documents",step===4?"missing.txt":"found.txt")};
+    send("content_block_start",{index:0,content_block:{type:"tool_use",id:"toolu_fixture"+step,name,input:{}}});
+    send("content_block_delta",{index:0,delta:{type:"input_json_delta",partial_json:JSON.stringify(input)}});
     send("content_block_stop",{index:0});
     send("message_delta",{delta:{stop_reason:"tool_use"},usage:{output_tokens:8}});
     send("message_stop");
     res.end();
     return;
   }
-  if (xi && requests.length===3) {
+  const thinking = [3,7,8,9].includes(step);
+  if (thinking) {
     send("content_block_start",{index:0,content_block:{type:"thinking",thinking:""}});
     send("content_block_delta",{index:0,delta:{type:"thinking_delta",thinking:"检查一下"}});
-    await new Promise(resolve=>setTimeout(resolve,850));
+    model.emit("thinking",step);
+    await waitForPortrait();
     send("content_block_stop",{index:0});
   }
-  const index = xi && requests.length===3 ? 1 : 0;
+  const index = thinking ? 1 : 0;
   send("content_block_start", { index, content_block: { type: "text", text: "" } });
   send("content_block_delta", { index, delta: { type: "text_delta", text: reply } });
   send("content_block_stop", { index });
@@ -67,6 +79,9 @@ async function checkXi(settings, editor, btn) {
     if (req.url().endsWith("/headpat/report")) reports.push(req.postDataJSON());
   });
   await settings.getByLabel("有脾气的汐", {exact:true}).click();
+  const workFaces = settings.getByLabel("任务表情", {exact:true});
+  await workFaces.waitFor();
+  assert.equal(await workFaces.isChecked(),true);
   const feedback = settings.getByLabel("触摸反馈给模型", {exact:true});
   await feedback.waitFor();
   await page.keyboard.press("Escape");
@@ -82,6 +97,7 @@ async function checkXi(settings, editor, btn) {
   await page.waitForTimeout(1600);
   await screenshot("agent-tilt", page);
   assert.equal(requests.length, 2);
+  assert.ok(JSON.stringify(requests[0]).includes("工作中也可在有意义的节点主动用 switch_scene"));
   const result = requests[1].messages.at(-1).content.find(item => item.type === "tool_result");
   const output = JSON.parse(result.content[0].text);
   assert.equal(output.applied, true);
@@ -126,7 +142,22 @@ async function checkXi(settings, editor, btn) {
   await page.exposeFunction("rememberCue",value=>actions.push(value));
   await live.evaluate(canvas=>new MutationObserver(()=>window.rememberCue(canvas.dataset.action || ""))
     .observe(canvas,{attributes:true,attributeFilter:["data-action"]}));
+  const slider=page.getByRole("slider",{name:"立绘档位"}).first();
+  const head=await live.elementHandle();
+  async function checkWorkFace(index,name,beforeResume) {
+    await page.waitForFunction(({el,index})=>{
+      const img=el.parentNode?.parentNode?.portraitBase?.portraitExpression;
+      return img?.isConnected && img.complete && img.style.mask &&
+        new URL(img.src).searchParams.get("index")===String(index);
+    },{el:head,index},{timeout:9000});
+    await page.waitForTimeout(440);
+    assert.equal(await slider.inputValue(),String(index));
+    await screenshot(name,page);
+    await beforeResume?.();
+    resumeTurn();
+  }
   await send("刚刚的互动是什么");
+  await checkWorkFace(8,"thinking");
   await page.waitForTimeout(2400);
   console.log("Automatic cues",actions);
   assert.ok(actions.includes("think"));
@@ -134,19 +165,67 @@ async function checkXi(settings, editor, btn) {
   const content = requests[2].messages.at(-1).content;
   assert.ok(content.some(item => item.text?.includes("戳左脸×1、戳右脸×1、向左拉呆毛×1、顺毛轻抚×1、向左拉尾鳍×1")));
   assert.ok(content.some(item=>item.text?.includes("汐最近的反应") && /→(眯眼靠近|从戒备到放松)→/.test(item.text)));
-  await btn("账号菜单").click();
-  await page.getByRole("menuitem",{name:"设置"}).click();
-  await page.getByText("皮肤组",{exact:true}).first().click();
-  await feedback.click();
-  await page.waitForTimeout(800);
-  await page.keyboard.press("Escape");
-  await settings.waitFor({state:"hidden"});
+  await send("试读不存在的文件，再读取正确的文件");
+  await checkWorkFace(13,"setback");
+  await checkWorkFace(4,"recovered");
+  await page.getByText(reply,{exact:true}).nth(2).waitFor();
+  assert.equal(requests.length,6);
+  console.log("Automatic faces: thinking 9, failed read 14, recovery 5");
+  async function openSettings() {
+    await btn("账号菜单").click();
+    await page.getByRole("menuitem",{name:"设置"}).click();
+    await page.getByText("皮肤组",{exact:true}).first().click();
+    await workFaces.waitFor();
+  }
+  async function closeSettings() {
+    await page.keyboard.press("Escape");
+    await settings.waitFor({state:"hidden"});
+  }
+  async function toggle(control,checked) {
+    assert.equal(await control.isChecked(),!checked);
+    await control.click();
+    await page.waitForFunction(({el,checked})=>!el.disabled && el.checked===checked,
+      {el:await control.elementHandle(),checked});
+  }
+  await openSettings();
+  await toggle(feedback,false);
+  await toggle(workFaces,false);
+  await closeSettings();
+  await send("沿用固定思考档位");
+  await checkWorkFace(11,"fixed-thinking",()=>selectFrame("End",14));
+  await page.getByText(reply,{exact:true}).nth(3).waitFor();
+  await page.waitForTimeout(550);
+  assert.equal(await slider.inputValue(),"14","manual selection survives the end of the turn");
+  await openSettings();
+  await settings.getByText("当前档位 15/15 · 手动选择",{exact:true}).waitFor();
+  await toggle(workFaces,true);
+  await settings.getByLabel("触发立绘 6",{exact:true}).selectOption("cha_shy.png");
+  await settings.getByText("当前优先使用自定义切档规则或表情脚本。").waitFor();
+  await closeSettings();
+  await send("按自定义规则思考");
+  await checkWorkFace(5,"custom-thinking");
+  await page.getByText(reply,{exact:true}).nth(4).waitFor();
+  const lock=settings.getByLabel("锁定自动切换",{exact:true});
+  await openSettings();
+  await toggle(lock,true);
+  await settings.getByText("当前已锁定，任务表情暂停。").waitFor();
+  await closeSettings();
+  await selectFrame("End",14);
+  const lockedTurn=once(model,"thinking",{signal:AbortSignal.timeout(9000)});
+  await send("锁定时保持手动选择");
+  assert.deepEqual(await lockedTurn,[9]);
+  await page.waitForTimeout(1250);
+  await checkWorkFace(14,"locked");
+  await page.getByText(reply,{exact:true}).nth(5).waitFor();
+  assert.equal(await slider.inputValue(),"14");
+  await openSettings();
+  await toggle(lock,false);
+  await closeSettings();
+  console.log("Opt-out 12, manual hold 15, custom rule 6 and locked 15 passed");
   await live.waitFor();
   await page.mouse.click(...point(800,445));
   await page.waitForTimeout(3500);
   assert.equal(reports.length,1,"disabled touch reporting");
-  const slider=page.getByRole("slider",{name:"立绘档位"}).first();
-  const head=await live.elementHandle();
   async function selectFrame(key,index) {
     await slider.press(key);
     assert.equal(await slider.inputValue(),String(index));
@@ -325,6 +404,8 @@ try {
   await once(model, "listening");
   const base = "http://127.0.0.1:" + model.address().port;
   mkdirSync(bundle, { recursive: true });
+  mkdirSync(join(home,"documents"), {recursive:true});
+  writeFileSync(join(home,"documents","found.txt"),"Local example");
   execFileSync("tar", ["-xzf", archive, "--strip-components=1", "-C", bundle]);
   const { readSkinPackage } = await import(pathToFileURL(join(bundle, "lib/store.js")));
   const dependencies = { [pkg.name]: pkg.version };
@@ -1031,6 +1112,7 @@ try {
   if (page) await screenshot("failure", page);
   throw error;
 } finally {
+  resumeTurn?.();
   clearTimeout(timer);
   await browser?.close();
   if (host && host.exitCode === null && !host.killed) { const exit = once(host, "exit"); host.kill(); await exit; }
